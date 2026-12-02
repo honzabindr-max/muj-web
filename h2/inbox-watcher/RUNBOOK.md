@@ -116,7 +116,9 @@ cd ~/Projects/muj-web/h2/inbox-watcher && rsync -a --delete --exclude .venv --ex
 
 ## Hard bans (enforced in code, covered by tests)
 
-- Calendar client can only list calendars and insert events — no update/delete exists.
+- Calendar client can only list calendars, read events in a window and insert events — no update/delete exists.
+- Duplicate check (Planning OS v0.30 §10a.2): before an EVENT/BLOCK/INFO insert the target calendar is read for ±1 whole day (Europe/Prague). Same name (without emoji, case-insensitive) or ≥ 50 % overlap of the same activity (same leading emoji or a shared word ≥ 4 letters; measured against the shorter event, in real time) → nothing is written except the comment „❓ možná duplicita: <odkaz na událost>“; the item stays in Doručené for the Planner. Calendar unreadable → nothing created, retried next run. The read uses the existing `calendar.events` scope, no new consent.
+- Times (Planning OS v0.30 §10a.1): events carry an explicit `timeZone: Europe/Prague`. A time that does not exist that day (spring forward, last Sunday of March 2:00–3:00) is never created: the item stays in Doručené with „❓ čas … neexistuje (přechod na letní čas) — kdy přesně?“. Todoist due times are sent as the UTC instant of the Prague local time (the API has no zone field).
 - Todoist writes re-check that the task is still an open Inbox task; nothing outside Doručené is touched.
 - A new TASK/WAITING with an explicit time and a reminder request („připomeň mi…", „přidej připomenutí", „upozorni mě") gets a Todoist push reminder at due time (relative, 0 min). Without a time: date only, no reminder.
 - An input with two or more separate actions/appointments is never partly applied: it stays in Doručené with „❓ více věcí najednou — rozdělit".

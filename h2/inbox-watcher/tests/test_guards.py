@@ -10,7 +10,7 @@ from h2iw.todoist import NotInInboxError, TodoistClient, TodoistError
 
 def test_gcal_client_has_no_mutating_methods_for_existing_events():
     public = {m for m in dir(GCalClient) if not m.startswith("_")}
-    assert public == {"calendar_id_by_name", "insert_event"}
+    assert public == {"calendar_id_by_name", "insert_event", "list_events"}
 
 
 def test_todoist_client_surface_has_no_delete():

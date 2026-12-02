@@ -10,7 +10,10 @@ import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo("Europe/Prague")
+# Planning OS v0.30 §10a.1: every time is written as local Europe/Prague time
+# with an explicit timeZone (never a bare UTC offset that goes stale at DST).
+TZ_NAME = "Europe/Prague"
+TZ = ZoneInfo(TZ_NAME)
 
 # Planning OS v0.3 targets (verified live 2026-09-23 via Todoist + Calendar MCP).
 H2_PROJECT_ID = "6hc925WcvFQ34pp6"

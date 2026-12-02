@@ -86,6 +86,10 @@ class FakeGCal:
     def __init__(self):
         self.events: dict[tuple[str, str], dict] = {}
         self.insert_calls = 0
+        self.list_calls: list[tuple] = []
+        # Events that exist in the calendar but were not created by the
+        # watcher (dictated earlier by hand, the Planner, ...): cal -> [event]
+        self.existing: dict[str, list[dict]] = {}
         self.calendars = {
             config.INFO_CALENDAR_NAME: "cal-info",
             "H2 · Fokus": "cal-fokus",
@@ -101,6 +105,23 @@ class FakeGCal:
         if name not in self.calendars:
             raise CalendarMissingError(name)
         return self.calendars[name]
+
+    def seed(self, calendar_id, summary, start, end, eid=None):
+        """Pre-existing timed event (start/end: aware datetimes or 'YYYY-MM-DD'
+        strings for a celodenní event)."""
+        def side(x):
+            return {"date": x} if isinstance(x, str) else {"dateTime": x.isoformat(),
+                                                             "timeZone": config.TZ_NAME}
+        eid = eid or f"seed{len(self.existing.get(calendar_id, []))}"
+        ev = {"id": eid, "summary": summary, "start": side(start), "end": side(end),
+              "htmlLink": f"https://www.google.com/calendar/event?eid={eid}", "status": "confirmed"}
+        self.existing.setdefault(calendar_id, []).append(ev)
+        return ev
+
+    def list_events(self, calendar_id, time_min, time_max):
+        self.list_calls.append((calendar_id, time_min, time_max))
+        own = [e for (c, _), e in self.events.items() if c == calendar_id]
+        return [dict(e) for e in [*self.existing.get(calendar_id, []), *own]]
 
     def insert_event(self, calendar_id, event):
         self.insert_calls += 1

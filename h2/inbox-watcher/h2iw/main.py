@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Callable
 
 from . import config, render
-from .apply import Applier
+from .apply import Applier, PossibleDuplicate
 from .classify import ClassifyResult
 from .store import Store, utcnow
 from .gcal import CalendarMissingError
@@ -235,6 +235,11 @@ class Runner:
             self.applier.apply(v, task)
         except NotInInboxError:
             self._status(tid, "GONE")
+            return
+        except PossibleDuplicate as e:
+            # v0.30 §10a.2: no new event; ❓ in the Inbox = handed to the Planner.
+            log.info("item %s: possible duplicate (%s)", tid, e.dup.why)
+            self._unknown(task, f"možná duplicita: {e.dup.link}", report)
             return
         except CalendarMissingError as e:
             # Never fall back to the primary calendar: leave it in the Inbox.
