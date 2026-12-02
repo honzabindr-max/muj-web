@@ -4,6 +4,13 @@ Aktuální snapshot. Historie (fakta beze změny, přesunuto celé 2026-09-29): 
 
 Nová session: přečti tenhle soubor + [DECISIONS.md](./DECISIONS.md). Historii otevírej jen na vyžádání nebo když ti tady chybí detail (evidence bloky, PR odkazy, plné znění Pravidel).
 
+## STAV: PARK — Zmrazeno 12/2026, nahrazeno systémem TARS
+
+- **2026-12-02:** H2 Buddy aplikace (BUILD-01–28), h2-ios a TARS META OS jsou ve stavu **PARK**. Žádný další vývoj. Nahrazuje je systém TARS: Todoist + Google Kalendář + H2 Plánovač (Claude Project) + plánované úlohy + Notion „🛰 TARS“ (TARS Brain).
+- **H2 Inbox Watcher (`h2/inbox-watcher/`, server `hz`) zmrazen NENÍ** — je součástí TARS (zachycení diktátu). Poslední změna PR #139 (duplicity + Europe/Prague).
+- Běžící služby H2 Buddy (Vercel API routy `app/api/h2/*`, Neon h2-runtime/h2-control, Telegram webhook, cron-job.org budík) se zastavují jen po GO vlastníka. Seznam: Notion „TARS — stav a architektura v1“.
+- Text níže je historický snapshot ke dni zmrazení.
+
 ## Aktuální stav (2026-09-29)
 
 - **Vývoj H2 Buddy (BUILD-12+) POZASTAVEN** od 2026-09-23 kvůli nákladové architektuře (historie ř. 3 — "STAV 2026-09-23" odstavec; **ne** DEC-009 — DEC-009 je samostatné rozhodnutí o H2-IW pilotu, ne o pozastavení BUILD-12+).
