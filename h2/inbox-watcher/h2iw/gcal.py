@@ -1,4 +1,5 @@
-"""Deliberately narrow Google Calendar client: list calendars + insert events.
+"""Deliberately narrow Google Calendar client: list calendars, read events in a
+window (duplicate check, Planning OS v0.30 §10a.2) + insert events.
 
 There is intentionally NO update/patch/delete/move method. Existing events can
 never be modified by this process (hard ban). A test asserts this surface.
@@ -7,6 +8,7 @@ never be modified by this process (hard ban). A test asserts this surface.
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 
 import httpx
 
@@ -73,6 +75,34 @@ class GCalClient:
         if len(matches) != 1:
             raise CalendarMissingError(name)
         return matches[0]
+
+    def list_events(self, calendar_id: str, time_min: datetime, time_max: datetime) -> list[dict]:
+        """Read-only: every non-cancelled event (recurring ones expanded) that
+        intersects [time_min, time_max). Raises on any error -- the caller must
+        not create an event it could not check for duplicates."""
+        out: list[dict] = []
+        page = None
+        while True:
+            params = {
+                "timeMin": time_min.astimezone(timezone.utc).isoformat(),
+                "timeMax": time_max.astimezone(timezone.utc).isoformat(),
+                "singleEvents": "true",
+                "showDeleted": "false",
+                "maxResults": 250,
+            }
+            if page:
+                params["pageToken"] = page
+            r = self._http.get(f"{BASE}/calendars/{calendar_id}/events",
+                               headers=self._h(), params=params)
+            if r.status_code >= 400:
+                raise GCalError(f"events.list -> {r.status_code}")
+            data = r.json()
+            if "items" not in data:
+                raise GCalError("events.list: unexpected response shape")
+            out.extend(e for e in data["items"] if e.get("status") != "cancelled")
+            page = data.get("nextPageToken")
+            if not page:
+                return out
 
     def insert_event(self, calendar_id: str, event: dict) -> str:
         """Returns 'created' or 'exists' (idempotent re-run with the same id)."""

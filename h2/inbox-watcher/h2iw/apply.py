@@ -8,13 +8,24 @@ from __future__ import annotations
 
 from datetime import datetime, time, timezone
 
-from . import config, render
+from . import config, dedup, render
 from .gcal import GCalClient, event_id_for
 from .store import Store
 from .todoist import TodoistClient, TodoistError
 from .validate import Valid
 
 TODOIST_TASK_URL = "https://app.todoist.com/app/task/{id}"
+
+
+class PossibleDuplicate(Exception):
+    """Planning OS v0.30 §10a.2: the target calendar already has this event
+    (same name or >= 50 % overlap of the same activity, ±1 day). Raised before
+    ANY write for the item; the runner leaves it in the Inbox with
+    "❓ možná duplicita: <link>" for the Planner. Nothing existing is touched."""
+
+    def __init__(self, dup: dedup.Duplicate):
+        super().__init__(dup.why)
+        self.dup = dup
 
 
 def _task_fields(v: Valid, task: dict) -> dict:
@@ -53,8 +64,8 @@ def _event_body(v: Valid, task: dict, kind: str) -> dict:
         "summary": render.calendar_title(v),
     }
     if v.start is not None:
-        body["start"] = {"dateTime": v.start.isoformat(), "timeZone": "Europe/Prague"}
-        body["end"] = {"dateTime": v.end.isoformat(), "timeZone": "Europe/Prague"}
+        body["start"] = {"dateTime": v.start.isoformat(), "timeZone": config.TZ_NAME}
+        body["end"] = {"dateTime": v.end.isoformat(), "timeZone": config.TZ_NAME}
     else:
         # Planning OS v0.11 §3: never a celodenní ("date") event — an
         # 8:00-18:00 placeholder instead, flagged in the description
@@ -63,9 +74,9 @@ def _event_body(v: Valid, task: dict, kind: str) -> dict:
         start_t = time(config.ALL_DAY_START_HOUR, 0)
         end_t = time(config.ALL_DAY_END_HOUR, 0)
         body["start"] = {"dateTime": datetime.combine(d, start_t, tzinfo=config.TZ).isoformat(),
-                          "timeZone": "Europe/Prague"}
+                          "timeZone": config.TZ_NAME}
         body["end"] = {"dateTime": datetime.combine(d, end_t, tzinfo=config.TZ).isoformat(),
-                        "timeZone": "Europe/Prague"}
+                        "timeZone": config.TZ_NAME}
         if v.all_day_end_date is not None and v.all_day_end_date > d:
             days = (v.all_day_end_date - d).days + 1
             body["recurrence"] = [f"RRULE:FREQ=DAILY;COUNT={days}"]
@@ -148,6 +159,17 @@ class Applier:
             return config.PRIMARY_CALENDAR_ID, display
         return self._cal(name), display
 
+    def check_duplicate(self, cal_id: str, v: Valid, task: dict, kind: str) -> None:
+        """Read-only. Fails closed: if the calendar cannot be read, the error
+        propagates and nothing is created (retried next run)."""
+        body = _event_body(v, task, kind)
+        intervals = dedup.new_intervals(body)
+        t_min, t_max = dedup.search_window(intervals)
+        existing = self.gcal.list_events(cal_id, t_min, t_max)
+        dup = dedup.find_duplicate([body["summary"], v.title], intervals, existing, body["id"])
+        if dup is not None:
+            raise PossibleDuplicate(dup)
+
     def _project(self, name: str) -> str:
         if name not in self._project_ids:
             self._project_ids[name] = self.todoist.project_id_by_name(name)
@@ -191,6 +213,10 @@ class Applier:
             # Resolve the target first: a missing calendar must not leave a
             # half-applied item (e.g. a renamed task) behind.
             cal_id, cal_display = self.calendar_for(v)
+            if not self.store.step_done(tid, "gcal_insert"):
+                # v0.30 §10a.2: before the first write of the item, so a
+                # duplicate leaves the Inbox item exactly as dictated.
+                self.check_duplicate(cal_id, v, task, v.type)
         if v.type in ("TASK", "WAITING"):
             s(tid, "todoist_update", lambda: self._update_task(tid, v, task))
             if v.reminder:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from . import config
 from .classify import AREAS, CONTEXTS, LIVES, NOTE_SUBTYPES, TYPES
@@ -240,6 +240,28 @@ def _dt(value, name: str, today: date) -> datetime | None:
     return naive.replace(tzinfo=config.TZ)
 
 
+def _missing_local_time(naive: datetime) -> bool:
+    """True when the wall-clock time does not exist in Europe/Prague (the
+    hour skipped when summer time starts, last Sunday of March 2:00-3:00).
+    zoneinfo silently shifts such a time, so round-trip through UTC."""
+    aware = naive.replace(tzinfo=config.TZ)
+    back = aware.astimezone(timezone.utc).astimezone(config.TZ).replace(tzinfo=None)
+    return back != naive.replace(tzinfo=None)
+
+
+def _nonexistent_time_reason(v: Valid) -> str | None:
+    """Planning OS v0.30 §10a.1 / §13 scénář 16: never create a time that does
+    not exist that day -- one question for the Planner instead."""
+    stamps = [x for x in (v.start, v.end) if x is not None]
+    if v.due_date is not None and v.due_time is not None:
+        stamps.append(datetime.combine(v.due_date, v.due_time))
+    for x in stamps:
+        if _missing_local_time(x):
+            return (f"čas {x.hour}:{x.minute:02d} v {_short_weekday(x.date())} "
+                    f"{x.day}. {x.month}. neexistuje (přechod na letní čas) — kdy přesně?")
+    return None
+
+
 def validate(raw: dict | None, now: datetime, source_text: str = "") -> Valid | Invalid | DateMismatch:
     if (isinstance(raw, dict) and source_text and raw.get("all_day_date") and raw.get("start")
             and TIME_SIGNAL_RE.search(source_text) is None):
@@ -249,6 +271,10 @@ def validate(raw: dict | None, now: datetime, source_text: str = "") -> Valid | 
         v = _validate(raw, now)
     except _Reject as e:
         return Invalid(str(e))
+    if isinstance(v, Valid):
+        gap = _nonexistent_time_reason(v)
+        if gap is not None:
+            return Invalid(gap)
     if isinstance(v, Valid) and source_text and v.type != "COMMAND":
         if v.type in ("EVENT", "BLOCK", "TASK"):
             conflict = _weekday_date_conflict(source_text, now.astimezone(config.TZ).date())
