@@ -1,4 +1,7 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+
+/** A pool or one client inside a transaction (the sync reads everything from one snapshot). */
+export type Db = Pool | PoolClient;
 
 import { toMetres } from "./parse";
 
@@ -123,7 +126,7 @@ export function mergeOverlappingWorkouts<T extends { workout_type: string; start
   return { kept, merged };
 }
 
-async function workoutsBetween(pool: Pool, from: string, to: string): Promise<WorkoutDbRow[]> {
+async function workoutsBetween(pool: Db, from: string, to: string): Promise<WorkoutDbRow[]> {
   const { rows } = await pool.query<WorkoutDbRow>(
     `select ${WORKOUT_COLUMNS} from health_workouts where prague_date between $1 and $2`,
     [from, to],
@@ -131,7 +134,7 @@ async function workoutsBetween(pool: Pool, from: string, to: string): Promise<Wo
   return rows;
 }
 
-export async function weekSummary(pool: Pool, today: string): Promise<WeekSummary> {
+export async function weekSummary(pool: Db, today: string): Promise<WeekSummary> {
   const monday = mondayOf(today);
   const sunday = addDays(monday, 6);
   const lastDay = today < sunday ? today : sunday;
@@ -213,7 +216,7 @@ export async function weekSummary(pool: Pool, today: string): Promise<WeekSummar
 }
 
 /** Last `limit` workouts (overlapping duplicates merged), newest first. */
-export async function lastWorkouts(pool: Pool, limit = 5): Promise<WorkoutItem[]> {
+export async function lastWorkouts(pool: Db, limit = 5): Promise<WorkoutItem[]> {
   const n = Math.max(1, Math.min(limit, 50));
   const { rows } = await pool.query<WorkoutDbRow>(
     `select ${WORKOUT_COLUMNS} from health_workouts order by start_at desc limit $1`,
@@ -241,7 +244,7 @@ function typeFreshness(last: Date | null, now: Date, maxAgeHours: number): TypeF
   return { lastAt: last.toISOString(), ageHours, status: ageHours <= maxAgeHours ? "fresh" : "stale" };
 }
 
-export async function freshness(pool: Pool, now: Date, maxAgeHours = DEFAULT_MAX_AGE_HOURS): Promise<Freshness> {
+export async function freshness(pool: Db, now: Date, maxAgeHours = DEFAULT_MAX_AGE_HOURS): Promise<Freshness> {
   const { rows } = await pool.query<{ any: Date | null; metrics: Date | null; workouts: Date | null; newest: string | null }>(
     `select (select max(received_at) from health_ingest_runs) as any,
             (select max(received_at) from health_ingest_runs where metrics_present) as metrics,

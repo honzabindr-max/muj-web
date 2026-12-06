@@ -115,6 +115,10 @@ describe("parseHealthPayload", () => {
     expect(parsed.metrics.map((m) => m.local_ts)).toEqual(["2026-12-04T00:00:00", "2026-12-04T00:00:01.5"]);
     expect(parsed.duplicatesCollapsed).toBe(1);
     expect(parseHaeDate("2026-12-04 00:00:60 +0100")).toBeNull();
+    expect(parseHaeDate("2026-12-04 00:00:00 +1600")).toBeNull(); // Postgres would reject it and abort the batch
+    expect(parseHaeDate("2026-12-04 00:00:00 +0175")).toBeNull();
+    expect(parseHaeDate("2026-12-04 00:00:00 +1400")?.iso).toBe("2026-12-04T00:00:00+14:00");
+    expect(parseHaeDate("2026-12-04 00:00:00 -1200")?.iso).toBe("2026-12-04T00:00:00-12:00");
   });
 
   it("puts a workout into the Prague day of its start, whatever the device offset", () => {

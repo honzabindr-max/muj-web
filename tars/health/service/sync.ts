@@ -32,11 +32,29 @@ export async function runSync(deps: SyncDeps): Promise<{ ok: boolean; errorCode?
   let errorCode: string | undefined;
   try {
     const today = pragueToday(deps.now);
-    const summary = await weekSummary(deps.pool, today);
+    // One read-only REPEATABLE READ snapshot: an ingest committing between the queries must not mix old summary
+    // with new freshness / workouts on the page.
+    const client = await deps.pool.connect();
+    let snapshot: { summary: Awaited<ReturnType<typeof weekSummary>>; workouts: Awaited<ReturnType<typeof lastWorkouts>>; fresh: Awaited<ReturnType<typeof freshness>> };
+    try {
+      await client.query("begin isolation level repeatable read read only");
+      snapshot = {
+        summary: await weekSummary(client, today),
+        workouts: await lastWorkouts(client, 5),
+        fresh: await freshness(client, deps.now, maxAgeHours),
+      };
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+    const summary = snapshot.summary;
     const blocks = renderHealthPage({
       summary,
-      workouts: await lastWorkouts(deps.pool, 5),
-      freshness: await freshness(deps.pool, deps.now, maxAgeHours),
+      workouts: snapshot.workouts,
+      freshness: snapshot.fresh,
       rhythm: strengthRhythmEvidence(summary, deps.strengthTarget),
       syncedAt: deps.now.toISOString(),
       maxAgeHours,

@@ -283,6 +283,38 @@ describe("Notion sync", () => {
     expect(last.rows[0]).toEqual({ ok: false, error_code: "notion_http_502" });
   });
 
+  it("reads summary, workouts and freshness from one read-only REPEATABLE READ snapshot", async () => {
+    const seen: string[] = [];
+    const realConnect = pool.connect.bind(pool) as (cb?: unknown) => Promise<import("pg").PoolClient> | undefined;
+    // pool.query() calls connect(callback) internally: pass that through untouched, wrap only the promise form.
+    const spy = vi.spyOn(pool, "connect").mockImplementation(((cb?: unknown) => {
+      if (typeof cb === "function") return realConnect(cb);
+      return wrap();
+    }) as never);
+    const wrap = async () => {
+      const client = (await realConnect())!;
+      const original = client.query.bind(client) as (...args: unknown[]) => unknown;
+      (client as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] === "string") seen.push(args[0].trim().split(/\s+/).slice(0, 5).join(" ").toLowerCase());
+        return original(...args);
+      };
+      return client;
+    };
+    try {
+      const result = await runSync({
+        pool, notion: { token: "t", pageId: PAGE, fetch: fakeNotion().fetch }, strengthTarget: 3, now: new Date(), log: () => undefined,
+      });
+      expect(result).toEqual({ ok: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen[0]).toBe("begin isolation level repeatable read");
+    const end = seen.indexOf("commit");
+    expect(end).toBeGreaterThan(0);
+    expect(seen.slice(1, end).every((q) => q.startsWith("select"))).toBe(true);
+    expect(end - 1).toBeGreaterThanOrEqual(3); // summary, workouts, freshness all inside the snapshot
+  });
+
   it("a lost append response (append applied, retried) leaves exactly one copy of the new body", async () => {
     const notion = fakeNotion(undefined, { loseAppendResponses: 1 });
     const result = await runSync({
