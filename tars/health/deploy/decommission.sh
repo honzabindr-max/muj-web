@@ -91,4 +91,4 @@ if [ "${#failed[@]}" -gt 0 ]; then
   exit 1
 fi
 echo "DECOMMISSION OK. Zbývá mimo hz: zrušit Notion integraci TARS Health (revoke), smazat token z Klíčenky"
-echo "(security delete-generic-password -s tars-health-ingest -a hae), smazat automatizaci v Health Auto Export."
+echo "(security delete-generic-password -s tars-health-ingest -a hae; totéž s -a hae-pending), smazat automatizaci v Health Auto Export."

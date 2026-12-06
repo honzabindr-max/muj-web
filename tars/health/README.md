@@ -97,7 +97,8 @@ ssh hz 'sudo systemctl start tars-health-sync.service; sudo journalctl -u tars-h
 bash tars/health/deploy/new-token.sh
 ```
 
-Rotation: `--rotate` (hz accepts new + old), set the new header in HAE, then `--finish`. Copy again: `--copy`.
+Rotation: `--rotate` (pending token in the Keychain, hz accepts pending + current), set the new header in HAE, then
+`--finish` (hz accepts only the new token, which becomes current). Any step can be re-run after a failure. Copy again: `--copy`.
 
 **GO 8 — public endpoint.** Cloudflare DNS: `A tars-health` → public IPv4 of hz, **DNS only** (grey cloud), so Caddy
 gets its own certificate and Cloudflare never sees the payload. After the DNS record exists, install the site:

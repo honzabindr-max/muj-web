@@ -118,7 +118,7 @@ export async function handleIngest(req: IngestRequest, deps: IngestDeps): Promis
   // a partial one, so it is flagged (header sent by HAE; value format not documented, hence a heuristic).
   const sinceLastSync = /since|last\s*sync/i.test((header(req, "automation-period") ?? "").slice(0, 40));
   const warnings = sinceLastSync
-    ? ["automation-period looks like 'Since Last Sync': daily totals will be overwritten by partial values; use Default or Today"]
+    ? ["automation-period looks like 'Since Last Sync': daily totals will be overwritten by partial values; use Default (previous day + today), not Today"]
     : [];
 
   try {
