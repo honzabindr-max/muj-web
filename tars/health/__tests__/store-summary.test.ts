@@ -248,6 +248,22 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     expect(mondayWeek.duplicateWorkoutsMerged).toBe(1); // the iPhone copy dropped from this week
   });
 
+  it("lastWorkouts reads further until it has n merged workouts (4 copies of each of 6 workouts)", async () => {
+    const workouts = [];
+    for (let day = 1; day <= 6; day += 1) {
+      for (let copy = 0; copy < 4; copy += 1) {
+        workouts.push({
+          id: `COPY-${day}-${copy}`, name: "Outdoor Walk",
+          start: `2026-12-2${day} 10:0${copy}:00 +0100`, end: `2026-12-2${day} 11:00:00 +0100`,
+        });
+      }
+    }
+    await storeHealthPayload(pool, parseHealthPayload({ data: { workouts } }));
+    const last = await lastWorkouts(pool, 5);
+    expect(last.map((w) => w.pragueDate)).toEqual(["2026-12-26", "2026-12-25", "2026-12-24", "2026-12-23", "2026-12-22"]);
+    await pool.query("delete from health_workouts where id like 'COPY-%'");
+  });
+
   it("sums the week's distance before rounding (7 × 1,04 km = 7,3 km)", async () => {
     const days = ["16", "17", "18", "19", "20", "21", "22"];
     await storeHealthPayload(pool, parseHealthPayload({ data: { metrics: [{

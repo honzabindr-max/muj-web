@@ -331,6 +331,25 @@ describe("Notion sync", () => {
     expect(notion.blocks()).toEqual(Array.from({ length: n }, (_, i) => `new-${n + i + 1}`)); // only the second copy
   });
 
+  it("retries when the connection drops while reading a successful response body", async () => {
+    const notion = fakeNotion();
+    let cut = false;
+    const fetch: FetchLike = async (url, init) => {
+      const response = await notion.fetch(url, init);
+      if (init.method === "PATCH" && !cut) {
+        cut = true;
+        return { ...response, json: async () => { throw new Error("terminated"); } };
+      }
+      return response;
+    };
+    const result = await runSync({ pool, notion: { token: "t", pageId: PAGE, fetch, sleep: async () => undefined }, strengthTarget: 3, now: new Date(), log: () => undefined });
+    expect(result).toEqual({ ok: true });
+    const appends = notion.calls.filter((c) => c.method === "PATCH");
+    expect(appends).toHaveLength(2);
+    const n = (appends[0]!.body as { children: unknown[] }).children.length;
+    expect(notion.blocks()).toHaveLength(n); // the duplicate copy was cleaned up
+  });
+
   it("retries Notion 429 with Retry-After and finishes the replace", async () => {
     const calls: string[] = [];
     let failed = false;

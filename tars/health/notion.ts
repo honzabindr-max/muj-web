@@ -59,6 +59,7 @@ async function call(opts: Options, method: string, path: string, body?: unknown)
   let lastCode = "notion_network";
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     let response: Awaited<ReturnType<FetchLike>>;
+    let parsed: unknown;
     try {
       response = await doFetch(`${API}${path}`, {
         method,
@@ -69,12 +70,14 @@ async function call(opts: Options, method: string, path: string, body?: unknown)
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
+      // Read the body inside the retry: a connection cut after the headers fails here, not in the caller.
+      if (response.ok) parsed = await response.json();
     } catch {
       lastCode = "notion_network";
       await sleep(retryDelayMs(attempt, null));
       continue;
     }
-    if (response.ok) return response.json();
+    if (response.ok) return parsed;
     lastCode = `notion_http_${response.status}`;
     if (response.status !== 429 && response.status < 500) break;
     await sleep(retryDelayMs(attempt, response.headers?.get("retry-after")));

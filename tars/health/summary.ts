@@ -218,11 +218,19 @@ export async function weekSummary(pool: Db, today: string): Promise<WeekSummary>
 /** Last `limit` workouts (overlapping duplicates merged), newest first. */
 export async function lastWorkouts(pool: Db, limit = 5): Promise<WorkoutItem[]> {
   const n = Math.max(1, Math.min(limit, 50));
-  const { rows } = await pool.query<WorkoutDbRow>(
-    `select ${WORKOUT_COLUMNS} from health_workouts order by start_at desc limit $1`,
-    [n * 3],
-  );
-  const { kept } = mergeOverlappingWorkouts(rows);
+  // Duplicates are merged after reading, so read more rows until n + 1 merged workouts exist (the extra one
+  // keeps the n-th stable) or the table is exhausted. Capped so a pathological table cannot read everything.
+  let fetch = n * 3;
+  let kept: WorkoutDbRow[] = [];
+  for (;;) {
+    const { rows } = await pool.query<WorkoutDbRow>(
+      `select ${WORKOUT_COLUMNS} from health_workouts order by start_at desc, id limit $1`,
+      [fetch],
+    );
+    kept = mergeOverlappingWorkouts(rows).kept;
+    if (kept.length > n || rows.length < fetch || fetch >= 2000) break;
+    fetch *= 2;
+  }
   return kept
     .sort((a, b) => b.start_at.getTime() - a.start_at.getTime())
     .slice(0, n)
