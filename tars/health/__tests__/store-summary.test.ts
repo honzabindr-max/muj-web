@@ -272,6 +272,10 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     expect(h(pageValidUntilMs(f(fresh(1), fresh(10)), syncedAt, 30))).toBe(20);
     expect(h(pageValidUntilMs(f(fresh(1), fresh(1)), syncedAt, 30))).toBe(26);
     expect(h(pageValidUntilMs(f(never, never), syncedAt, 30))).toBe(26);
+    // Sunday 18:30 Prague sync: valid only until Monday 00:00 Prague (end of the shown week), winter and summer time
+    expect(new Date(pageValidUntilMs(f(fresh(1), fresh(1)), "2026-11-29T17:30:00Z", 30, "2026-11-29")).toISOString()).toBe("2026-11-29T23:00:00.000Z");
+    expect(new Date(pageValidUntilMs(f(fresh(1), fresh(1)), "2026-06-28T16:30:00Z", 30, "2026-06-28")).toISOString()).toBe("2026-06-28T22:00:00.000Z");
+    expect(h(pageValidUntilMs(f(fresh(1), fresh(1)), syncedAt, 30, "2026-12-06"))).toBe(26); // Saturday sync: 26 h still earlier
   });
 
   it("purge deletes every row and freshness becomes 'never'", async () => {

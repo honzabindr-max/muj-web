@@ -1,4 +1,5 @@
-import type { Freshness, RhythmEvidence, TypeFreshness, WeekSummary, WorkoutItem } from "./summary";
+import { pragueDate } from "./parse";
+import { addDays, type Freshness, type RhythmEvidence, type TypeFreshness, type WeekSummary, type WorkoutItem } from "./summary";
 
 /**
  * Page model for the Notion page "🩺 Zdraví — Apple Health" (DEC-012 D2, page contract).
@@ -61,13 +62,25 @@ export type PageInput = {
 /** The page is valid this long after a sync; the timer syncs daily, so a valid page is always newer than this. */
 export const PAGE_VALID_HOURS = 26;
 
+/** Start (00:00) of a calendar day in Europe/Prague as epoch ms. Midnight is never inside a DST gap there. */
+export function pragueMidnightMs(isoDate: string): number {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  for (const offsetHours of [1, 2]) {
+    const ms = Date.UTC(y!, m! - 1, d!) - offsetHours * 3_600_000;
+    if (pragueDate(ms) === isoDate && pragueDate(ms - 1) !== isoDate) return ms;
+  }
+  throw new Error(`no Prague midnight for ${isoDate}`);
+}
+
 /**
- * The page stops being valid at the earlier of: sync + PAGE_VALID_HOURS, or the moment a data type that is fresh now
- * crosses maxAgeHours (lastAt + maxAgeHours). Otherwise data imported 29 h before the sync would read as fresh for
- * another 26 h.
+ * The page stops being valid at the earliest of: sync + PAGE_VALID_HOURS; the moment a data type that is fresh now
+ * crosses maxAgeHours (lastAt + maxAgeHours), otherwise data imported 29 h before the sync would read as fresh for
+ * another 26 h; and the end of the shown week (Monday 00:00 Prague), so a Sunday page is never read as "this week"
+ * on Monday.
  */
-export function pageValidUntilMs(f: Freshness, syncedAt: string, maxAgeHours: number): number {
+export function pageValidUntilMs(f: Freshness, syncedAt: string, maxAgeHours: number, weekEnd?: string): number {
   let until = Date.parse(syncedAt) + PAGE_VALID_HOURS * 3_600_000;
+  if (weekEnd) until = Math.min(until, pragueMidnightMs(addDays(weekEnd, 1)));
   for (const t of [f.metrics, f.workouts]) {
     if (t.status === "fresh" && t.lastAt) until = Math.min(until, Date.parse(t.lastAt) + maxAgeHours * 3_600_000);
   }
@@ -80,10 +93,10 @@ function typeState(label: string, f: TypeFreshness, maxAgeHours: number): string
   return `${label}: čerstvá (import před ${cs(f.ageHours ?? 0, 1)} h)`;
 }
 
-function freshnessCallout(f: Freshness, syncedAt: string, maxAgeHours: number): PageBlock {
+function freshnessCallout(f: Freshness, syncedAt: string, maxAgeHours: number, weekEnd: string): PageBlock {
   const statuses = [f.metrics.status, f.workouts.status];
   const emoji = statuses.every((x) => x === "fresh") ? "✅" : statuses.every((x) => x === "never") ? "❌" : "⚠️";
-  const validUntil = csDateTime(new Date(pageValidUntilMs(f, syncedAt, maxAgeHours)).toISOString());
+  const validUntil = csDateTime(new Date(pageValidUntilMs(f, syncedAt, maxAgeHours, weekEnd)).toISOString());
   return {
     type: "callout",
     emoji,
@@ -109,7 +122,7 @@ export function renderHealthPage(input: PageInput): PageBlock[] {
       type: "paragraph",
       text: "Generuje služba TARS Health (Apple Health → Health Auto Export). Stránku needitovat, každá synchronizace ji přepíše. Jen důkaz pro ❓ návrh: do Mapy života zapisuje jen modul Plánovač po výslovném potvrzení.",
     },
-    freshnessCallout(f, syncedAt, maxAgeHours),
+    freshnessCallout(f, syncedAt, maxAgeHours, s.weekEnd),
     {
       type: "paragraph",
       text: `Období: ${csDayShort(s.weekStart)}–${csDay(s.weekEnd)} (týden po–ne, Europe/Prague), stav k ${csDay(s.today)}.`,

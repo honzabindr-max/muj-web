@@ -26,6 +26,11 @@ new_token() {
   [ "${#t}" -ge 43 ] || { echo "generování selhalo" >&2; exit 1; }
   printf '%s' "$t"
 }
+drop_pending() {
+  security delete-generic-password -s "$SERVICE" -a "$PENDING" >/dev/null 2>&1 \
+    && [ -z "$(read_token "$PENDING")" ] \
+    || { echo "smazání dočasného tokenu (hae-pending) z Klíčenky selhalo — spusť --finish znovu" >&2; exit 1; }
+}
 hash_of() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 copy_header() {
   printf 'Bearer %s' "$1" | pbcopy
@@ -47,6 +52,7 @@ case "$mode" in
   --rotate)
     current="$(read_token "$CURRENT")"; [ -n "$current" ] || { echo "v Klíčence není token, použij bez parametru" >&2; exit 1; }
     pending="$(read_token "$PENDING")"
+    if [ -n "$pending" ] && [ "$pending" = "$current" ]; then drop_pending; pending=""; fi # leftover of a finished rotation
     if [ -z "$pending" ]; then pending="$(new_token)"; store_token "$PENDING" "$pending"; fi # re-run reuses it
     send_hashes "$(hash_of "$pending"),$(hash_of "$current")"
     copy_header "$pending"
@@ -57,7 +63,7 @@ case "$mode" in
     if [ -n "$pending" ]; then
       send_hashes "$(hash_of "$pending")"
       store_token "$CURRENT" "$pending"
-      security delete-generic-password -s "$SERVICE" -a "$PENDING" >/dev/null 2>&1 || true
+      drop_pending
     else
       current="$(read_token "$CURRENT")"; [ -n "$current" ] || { echo "v Klíčence není token" >&2; exit 1; }
       send_hashes "$(hash_of "$current")"
