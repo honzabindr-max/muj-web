@@ -29,15 +29,21 @@ strip_keys() { # file regex
 echo "== 1. stop services"
 systemctl disable --now tars-health-sync.timer tars-health-ingest.service >/dev/null 2>&1 || true
 systemctl stop tars-health-sync.service >/dev/null 2>&1 || true
-systemctl is-active --quiet tars-health-ingest && failed+=("1 ingest still active")
+# A sync still running could write a summary read before TRUNCATE back to Notion: check every unit, not only ingest.
+for unit in tars-health-ingest.service tars-health-sync.service tars-health-sync.timer; do
+  systemctl is-active --quiet "$unit" && failed+=("1 $unit still active")
+done
+systemctl is-enabled --quiet tars-health-sync.timer 2>/dev/null && failed+=("1 tars-health-sync.timer still enabled")
 
 echo "== 2. remove public endpoint"
 if [ -f /etc/caddy/sites/tars-health.caddy ]; then
-  rm -f /etc/caddy/sites/tars-health.caddy
-  { caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; } || failed+=("2 caddy reload")
+  rm -f /etc/caddy/sites/tars-health.caddy || failed+=("2 site file not removed")
 else
-  echo "site already removed"
+  echo "site file already removed"
 fi
+# Validate and reload every run, so a re-run finishes a reload that failed after the file was removed.
+{ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; } \
+  || failed+=("2 caddy validate/reload (public route may still be loaded)")
 
 echo "== 3. invalidate ingest token"
 strip_keys "$ETC/ingest.env" '^TARS_HEALTH_INGEST_TOKEN_SHA256=' && echo "token hashes removed" || failed+=("3 token hash")
