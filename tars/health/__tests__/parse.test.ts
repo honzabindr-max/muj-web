@@ -116,6 +116,7 @@ describe("parseHealthPayload", () => {
     expect(parsed.duplicatesCollapsed).toBe(1);
     expect(parseHaeDate("2026-12-04 00:00:60 +0100")).toBeNull();
     expect(parseHaeDate("2026-12-04 00:00:00 +1600")).toBeNull(); // Postgres would reject it and abort the batch
+    expect(parseHaeDate("2026-12-04 10:00:00.000999 +0100")?.iso).toBe("2026-12-04T10:00:00+01:00"); // ms precision
     expect(parseHaeDate("2026-12-04 00:00:00 +0175")).toBeNull();
     expect(parseHaeDate("2026-12-04 00:00:00 +1400")?.iso).toBe("2026-12-04T00:00:00+14:00");
     expect(parseHaeDate("2026-12-04 00:00:00 -1200")?.iso).toBe("2026-12-04T00:00:00-12:00");

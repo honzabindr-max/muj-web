@@ -264,6 +264,17 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     await pool.query("delete from health_workouts where id like 'COPY-%'");
   });
 
+  it("a summary as of a past day counts no later workouts; microsecond times never break the batch", async () => {
+    const asOfMonday = await weekSummary(pool, "2026-11-30");
+    expect(asOfMonday.strengthDays).toEqual([]); // fixture strength workouts are on 1. 12. and 4. 12.
+    expect(asOfMonday.workouts).toEqual([]);
+    const result = await storeHealthPayload(pool, parseHealthPayload({ data: { workouts: [
+      { id: "MICRO-1", name: "Outdoor Walk", start: "2026-11-11 10:00:00.000999 +0100", end: "2026-11-11 10:00:00.000001 +0100" },
+    ] } }));
+    expect(result.workouts.inserted).toBe(1);
+    await pool.query("delete from health_workouts where id = 'MICRO-1'");
+  });
+
   it("sums the week's distance before rounding (7 × 1,04 km = 7,3 km)", async () => {
     const days = ["16", "17", "18", "19", "20", "21", "22"];
     await storeHealthPayload(pool, parseHealthPayload({ data: { metrics: [{

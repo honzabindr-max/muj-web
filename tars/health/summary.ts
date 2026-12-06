@@ -176,7 +176,8 @@ export async function weekSummary(pool: Db, today: string): Promise<WeekSummary>
   // Merge duplicates before cutting to the week: a Watch record Sunday 23:55 and its iPhone copy Monday 00:01 must count
   // once, in the week of the record that is kept (same rule as lastWorkouts). One day of margin covers the overlap.
   const window = await workoutsBetween(pool, addDays(monday, -1), addDays(sunday, 1));
-  const inWeek = (w: { prague_date: string }) => w.prague_date >= monday && w.prague_date <= sunday;
+  // Up to the summary's day (lastDay), like the metrics: a report "as of" a past day must not count later workouts.
+  const inWeek = (w: { prague_date: string }) => w.prague_date >= monday && w.prague_date <= lastDay;
   const kept = mergeOverlappingWorkouts(window).kept.filter(inWeek);
   const merged = window.filter(inWeek).length - kept.length; // records of this week dropped as duplicates
   const byType = new Map<string, { count: number; seconds: number; metres: number; kcal: number }>();

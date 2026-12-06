@@ -113,7 +113,8 @@ export function parseHaeDate(value: unknown): ParsedDate | null {
   // Real offsets are -12:00…+14:00; Postgres rejects hours above 15, which would abort the whole batch.
   if (offset !== "Z" && (Math.abs(Number(offset.slice(0, 3))) > 14 || Number(offset.slice(-2)) > 59)) return null;
   // Canonical text form: Postgres reads 00:00:00 and 00:00:00.000 as the same timestamp, so the dedupe key must too.
-  const fraction = (frac ?? "").replace(/0+$/, "");
+  // Truncated to milliseconds, the precision of Date.parse, so every check here sees exactly what Postgres stores.
+  const fraction = (frac ?? "").slice(0, 3).replace(/0+$/, "");
   const localTs = `${y}-${mo}-${d}T${h}:${mi}:${s}${fraction ? `.${fraction}` : ""}`;
   const iso = `${localTs}${offset}`;
   const epochMs = Date.parse(iso);
