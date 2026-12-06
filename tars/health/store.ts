@@ -11,7 +11,7 @@ const CHUNK = 2_000;
 /**
  * Idempotent upsert. Key: metrics (name, local_ts, source) = name + date as written by the device + source,
  * workouts (id). The upsert replaces values, it never adds: with Summarize Data a row is a whole time bucket,
- * so the HAE date range must re-send whole buckets (Default / Today), never "Since Last Sync" (DEC-012).
+ * so the HAE date range must re-send whole buckets (Default: previous day + today), never "Since Last Sync" (DEC-012).
  * A re-sent identical row is a no-op (`unchanged`); `updated_at` moves only when a value changed.
  * Both tables and the ingest run row are written in one transaction: a batch is stored whole or not at all.
  */

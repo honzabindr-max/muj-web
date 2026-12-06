@@ -170,7 +170,12 @@ export async function weekSummary(pool: Pool, today: string): Promise<WeekSummar
     });
   }
 
-  const { kept, merged } = mergeOverlappingWorkouts(await workoutsBetween(pool, monday, sunday));
+  // Merge duplicates before cutting to the week: a Watch record Sunday 23:55 and its iPhone copy Monday 00:01 must count
+  // once, in the week of the record that is kept (same rule as lastWorkouts). One day of margin covers the overlap.
+  const window = await workoutsBetween(pool, addDays(monday, -1), addDays(sunday, 1));
+  const inWeek = (w: { prague_date: string }) => w.prague_date >= monday && w.prague_date <= sunday;
+  const kept = mergeOverlappingWorkouts(window).kept.filter(inWeek);
+  const merged = window.filter(inWeek).length - kept.length; // records of this week dropped as duplicates
   const byType = new Map<string, { count: number; seconds: number; metres: number; kcal: number }>();
   for (const w of kept) {
     const t = byType.get(w.workout_type) ?? { count: 0, seconds: 0, metres: 0, kcal: 0 };

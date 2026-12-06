@@ -138,7 +138,8 @@ with the Apple Health app (numbers stay out of chat logs where possible), then r
 - Data: **Health Metrics** = only *Step Count* and *Walking + Running Distance*; **Workouts** = on; route data off.
   Workout metrics (heart-rate series) only if the workout export lacks average/max heart rate without them; the service
   reduces a series to average + max and never stores it.
-- Date range: **Default** (previous day + today) or **Today**. **Never "Since Last Sync"** (a partial batch would
+- Date range: **Default** (previous day + today) only. Not **Today**: the last export before midnight would leave the
+  rest of that day (and a late workout) missing for good. **Never "Since Last Sync"** (a partial batch would
   overwrite a day's total).
 - Summarize Data: on, Time Grouping: **Day**.
 - Batch Requests: on.
