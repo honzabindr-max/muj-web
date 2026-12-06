@@ -52,12 +52,18 @@ fi
 strip_keys "$ETC/sync.env" '^TARS_HEALTH_NOTION_(TOKEN|PAGE_ID)=' && echo "Notion secret removed" || failed+=("4 notion secret")
 
 echo "== 5. delete data"
-if sudo -u postgres psql -Atc "select 1 from pg_database where datname = 'tars_health'" -d postgres | grep -qx 1; then
+db_exists="$(sudo -u postgres psql -Atc "select count(*) from pg_database where datname = 'tars_health'" -d postgres)"
+db_rc=$?
+if [ "$db_rc" -ne 0 ] || ! [[ "$db_exists" =~ ^[01]$ ]]; then
+  failed+=("5 postgres query failed (rc $db_rc), data NOT deleted")
+elif [ "$db_exists" = 1 ]; then
   sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d tars_health \
     -c "set role tars_health_owner" \
     -c "truncate health_metrics, health_workouts, health_ingest_runs, health_sync_runs" || failed+=("5 truncate")
-  sudo -u postgres psql -Atd tars_health -c "select 'rows left: ' || ((select count(*) from health_metrics)+(select count(*) from health_workouts)+(select count(*) from health_ingest_runs)+(select count(*) from health_sync_runs))" || true
-  sudo -u postgres psql -Atd tars_health -c "select 'workouts with kcal/heart rate left: ' || count(*) from health_workouts where active_kcal is not null or avg_hr is not null or max_hr is not null" || true
+  left="$(sudo -u postgres psql -Atd tars_health -c "select (select count(*) from health_metrics)+(select count(*) from health_workouts)+(select count(*) from health_ingest_runs)+(select count(*) from health_sync_runs)")"
+  bio="$(sudo -u postgres psql -Atd tars_health -c "select count(*) from health_workouts where active_kcal is not null or avg_hr is not null or max_hr is not null")"
+  echo "rows left: ${left:-?}; workouts with kcal/heart rate left: ${bio:-?}"
+  [ "$left" = 0 ] && [ "$bio" = 0 ] || failed+=("5 data still present or not verifiable (rows ${left:-?}, kcal/heart rate ${bio:-?})")
   if [ "${2:-}" = "--drop-db" ]; then
     echo "== drop database and roles"
     sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d postgres \

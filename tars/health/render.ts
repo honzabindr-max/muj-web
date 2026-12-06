@@ -52,14 +52,27 @@ export type PageInput = {
   syncedAt: string; // ISO
   maxAgeHours: number;
   /**
-   * Show kcal and heart rate on the page (= in the LLM context). Off by default: the owner decided to store them
-   * (2026-12-05), whether they go to Notion / the LLM is part of the pending GPT re-gate (DEC-012).
+   * Show kcal and heart rate on the page (= in the LLM context). Off by default: GPT re-gate D4a (DEC-012, 2026-12-06)
+   * allows storing them only; showing them (variant B) needs a separate re-gate after the 7-day pilot.
    */
   workoutDetails?: boolean;
 };
 
 /** The page is valid this long after a sync; the timer syncs daily, so a valid page is always newer than this. */
 export const PAGE_VALID_HOURS = 26;
+
+/**
+ * The page stops being valid at the earlier of: sync + PAGE_VALID_HOURS, or the moment a data type that is fresh now
+ * crosses maxAgeHours (lastAt + maxAgeHours). Otherwise data imported 29 h before the sync would read as fresh for
+ * another 26 h.
+ */
+export function pageValidUntilMs(f: Freshness, syncedAt: string, maxAgeHours: number): number {
+  let until = Date.parse(syncedAt) + PAGE_VALID_HOURS * 3_600_000;
+  for (const t of [f.metrics, f.workouts]) {
+    if (t.status === "fresh" && t.lastAt) until = Math.min(until, Date.parse(t.lastAt) + maxAgeHours * 3_600_000);
+  }
+  return until;
+}
 
 function typeState(label: string, f: TypeFreshness, maxAgeHours: number): string {
   if (f.status === "never") return `${label}: ŽÁDNÁ DATA (import neproběhl)`;
@@ -70,7 +83,7 @@ function typeState(label: string, f: TypeFreshness, maxAgeHours: number): string
 function freshnessCallout(f: Freshness, syncedAt: string, maxAgeHours: number): PageBlock {
   const statuses = [f.metrics.status, f.workouts.status];
   const emoji = statuses.every((x) => x === "fresh") ? "✅" : statuses.every((x) => x === "never") ? "❌" : "⚠️";
-  const validUntil = csDateTime(new Date(Date.parse(syncedAt) + PAGE_VALID_HOURS * 3_600_000).toISOString());
+  const validUntil = csDateTime(new Date(pageValidUntilMs(f, syncedAt, maxAgeHours)).toISOString());
   return {
     type: "callout",
     emoji,

@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { parseHealthPayload } from "../parse";
-import { pageToText, renderHealthPage } from "../render";
+import { pageToText, pageValidUntilMs, renderHealthPage } from "../render";
 import { purgeHealthData, storeHealthPayload } from "../store";
 import { freshness, lastWorkouts, mergeOverlappingWorkouts, mondayOf, strengthRhythmEvidence, weekSummary } from "../summary";
 import { createTestDatabase, dropTestDatabase, loadFixture } from "./helpers";
@@ -224,6 +224,32 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     } }));
     const f = await freshness(pool, new Date());
     expect([f.metrics.status, f.workouts.status]).toEqual(["never", "never"]);
+  });
+
+  it("sums the week's distance before rounding (7 × 1,04 km = 7,3 km)", async () => {
+    const days = ["16", "17", "18", "19", "20", "21", "22"];
+    await storeHealthPayload(pool, parseHealthPayload({ data: { metrics: [{
+      name: "walking_running_distance", units: "km",
+      data: days.map((d) => ({ date: `2026-11-${d} 00:00:00 +0100`, qty: 1.04, source: "iPhone" })),
+    }] } }));
+    const week = await weekSummary(pool, "2026-11-22");
+    expect(week.kmDays).toBe(7);
+    expect(week.walkingRunningKm).toBe(7.3);
+  });
+
+  it("page validity ends when fresh data would turn stale, not only 26 h after the sync", () => {
+    const syncedAt = "2026-12-05T06:00:00Z";
+    const fresh = (hoursBeforeSync: number) => ({
+      lastAt: new Date(Date.parse(syncedAt) - hoursBeforeSync * 3_600_000).toISOString(), ageHours: hoursBeforeSync, status: "fresh" as const,
+    });
+    const never = { lastAt: null, ageHours: null, status: "never" as const };
+    const f = (metrics: ReturnType<typeof fresh> | typeof never, workouts: ReturnType<typeof fresh> | typeof never) =>
+      ({ metrics, workouts, lastIngestAt: null, newestMetricDay: null });
+    const h = (ms: number) => (ms - Date.parse(syncedAt)) / 3_600_000;
+    expect(h(pageValidUntilMs(f(fresh(29), fresh(1)), syncedAt, 30))).toBe(1);
+    expect(h(pageValidUntilMs(f(fresh(1), fresh(10)), syncedAt, 30))).toBe(20);
+    expect(h(pageValidUntilMs(f(fresh(1), fresh(1)), syncedAt, 30))).toBe(26);
+    expect(h(pageValidUntilMs(f(never, never), syncedAt, 30))).toBe(26);
   });
 
   it("purge deletes every row and freshness becomes 'never'", async () => {

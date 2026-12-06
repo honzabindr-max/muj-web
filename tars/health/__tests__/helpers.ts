@@ -5,7 +5,12 @@ import { Client, Pool } from "pg";
 
 import { runMigrations } from "../db/migrate";
 
-const ADMIN_URL = process.env.TARS_HEALTH_TEST_ADMIN_DATABASE_URL ?? "postgres://localhost:5432/postgres";
+// CI (.github/workflows/h2-tests.yml) sets the shared Postgres service URL under the other suites' names.
+const ADMIN_URL =
+  process.env.TARS_HEALTH_TEST_ADMIN_DATABASE_URL ??
+  process.env.SAM_BYT_TEST_ADMIN_DATABASE_URL ??
+  process.env.H2_TEST_ADMIN_DATABASE_URL ??
+  "postgres://localhost:5432/postgres";
 
 /** Each test file gets its own fresh database (same pattern as sam-byt/__tests__/helpers.ts). */
 function assertSafeTestDbName(dbName: string): void {

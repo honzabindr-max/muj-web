@@ -191,7 +191,8 @@ export async function weekSummary(pool: Pool, today: string): Promise<WeekSummar
     stepDays: days.filter((d) => d.steps !== null).length,
     kmDays: days.filter((d) => d.km !== null).length,
     steps: days.reduce((n, d) => n + (d.steps ?? 0), 0),
-    walkingRunningKm: Math.round(days.reduce((n, d) => n + (d.km ?? 0), 0) * 10) / 10,
+    // Sum unrounded metres, round once (7 × 1,04 km = 7,3 km, not 7,0 km).
+    walkingRunningKm: Math.round(days.reduce((n, d) => n + (perDay.get(`walking_running_distance|${d.day}`) ?? 0), 0) / 100) / 10,
     workouts: [...byType.entries()]
       .map(([type, t]) => ({
         type,

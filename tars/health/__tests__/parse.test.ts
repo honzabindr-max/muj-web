@@ -96,6 +96,13 @@ describe("parseHealthPayload", () => {
     expect(Object.values(w).some((v) => Array.isArray(v))).toBe(false);
   });
 
+  it("an all-invalid metrics batch does not mark metrics present; a valid empty export does", () => {
+    expect(parseHealthPayload({ data: { metrics: [null] } }).present.metrics).toBe(false);
+    expect(parseHealthPayload({ data: { metrics: [{ name: "step_count" }] } }).present.metrics).toBe(false);
+    expect(parseHealthPayload({ data: { metrics: [{ name: "step_count", data: [] }] } }).present.metrics).toBe(true);
+    expect(parseHealthPayload({ data: { metrics: [] } }).present.metrics).toBe(true);
+  });
+
   it("puts a workout into the Prague day of its start, whatever the device offset", () => {
     const w = (start: string, end: string) => parseHealthPayload({ data: { workouts: [{ name: "Walk", start, end }] } }).workouts[0]!;
     // Sunday 23:30 in New York = Monday 05:30 in Prague

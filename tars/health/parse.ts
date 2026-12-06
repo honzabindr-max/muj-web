@@ -364,6 +364,10 @@ function parseWorkouts(input: unknown[], rejected: ParsedPayload["rejected"]): {
   return { rows: [...byId.values()], dup: total - byId.size };
 }
 
+function isValidMetricContainer(x: unknown): boolean {
+  return isObject(x) && typeof x.name === "string" && Array.isArray(x.data);
+}
+
 export function parseHealthPayload(body: unknown): ParsedPayload {
   if (!isObject(body) || !isObject(body.data)) {
     throw new PayloadShapeError("expected { data: { metrics?: [], workouts?: [] } }");
@@ -395,7 +399,8 @@ export function parseHealthPayload(body: unknown): ParsedPayload {
     duplicatesCollapsed: m.dup + w.dup,
     ignoredMetrics: m.ignored,
     present: {
-      metrics: Array.isArray(body.data.metrics) && (metricItems === 0 || m.rows.length > 0),
+      // An all-invalid batch (e.g. metrics: [null]) must not refresh freshness; a valid export with no samples does.
+      metrics: Array.isArray(body.data.metrics) && (m.rows.length > 0 || (metricItems === 0 && metrics.every(isValidMetricContainer))),
       workouts: Array.isArray(body.data.workouts) && (workouts.length === 0 || w.rows.length > 0),
     },
   };
