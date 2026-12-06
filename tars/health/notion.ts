@@ -100,8 +100,13 @@ async function listChildIds(opts: Options, pageId: string): Promise<string[]> {
 }
 
 /**
- * Replaces the page body: append the new blocks first, then delete the old ones. If the run fails halfway,
+ * Replaces the page body: append the new blocks first, then delete everything else. If the run fails halfway,
  * the page holds old + new content (never an empty page that would read as "no data = zero").
+ *
+ * Append is not idempotent: when Notion applied a PATCH but the response was lost, the retry appends the same
+ * blocks again. So after appending, the page is listed again and only the newest `children.length` blocks (the
+ * last append) are kept; every block listed before the append and every earlier copy is deleted. This also cleans
+ * up leftovers of an earlier run that failed halfway.
  */
 export async function replacePageContent(opts: Options, blocks: PageBlock[]): Promise<{ deleted: number; appended: number }> {
   const pageId = opts.pageId.replace(/-/g, "");
@@ -111,8 +116,11 @@ export async function replacePageContent(opts: Options, blocks: PageBlock[]): Pr
   for (let i = 0; i < children.length; i += 100) {
     await call(opts, "PATCH", `/blocks/${pageId}/children`, { children: children.slice(i, i + 100) });
   }
-  for (const id of old) await call(opts, "DELETE", `/blocks/${id}`);
-  return { deleted: old.length, appended: children.length };
+  const after = await listChildIds(opts, pageId);
+  const keep = new Set(after.slice(Math.max(0, after.length - children.length)));
+  const remove = new Set([...old, ...after.filter((id) => !keep.has(id))]);
+  for (const id of remove) await call(opts, "DELETE", `/blocks/${id}`);
+  return { deleted: remove.size, appended: children.length };
 }
 
 /** Decommission: empty the page and leave one line saying the integration was switched off. */

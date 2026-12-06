@@ -207,15 +207,31 @@ describe("Notion sync", () => {
 
   type Call = { method: string; url: string; body?: unknown; headers: Record<string, string> };
 
-  function fakeNotion(failOn?: string): { fetch: FetchLike; calls: Call[] } {
+  /** Stateful fake page: GET lists the current blocks, PATCH appends, DELETE removes. */
+  function fakeNotion(
+    failOn?: string,
+    opts: { loseAppendResponses?: number } = {},
+  ): { fetch: FetchLike; calls: Call[]; blocks: () => string[] } {
     const calls: Call[] = [];
+    let blocks = ["old-1", "old-2"];
+    let next = 0;
+    let lose = opts.loseAppendResponses ?? 0;
     const fetch: FetchLike = async (url, init) => {
       calls.push({ method: init.method, url, headers: init.headers, ...(init.body ? { body: JSON.parse(init.body) } : {}) });
       if (failOn && init.method === failOn) return { ok: false, status: 502, json: async () => ({ message: `upstream ${MARKER}` }) };
-      if (init.method === "GET") return { ok: true, status: 200, json: async () => ({ results: [{ id: "old-1" }, { id: "old-2" }], has_more: false }) };
+      if (init.method === "GET") return { ok: true, status: 200, json: async () => ({ results: blocks.map((id) => ({ id })), has_more: false }) };
+      if (init.method === "PATCH") {
+        const children = (JSON.parse(init.body!) as { children: unknown[] }).children;
+        blocks = [...blocks, ...children.map(() => `new-${(next += 1)}`)];
+        if (lose > 0) {
+          lose -= 1;
+          throw new Error("socket hang up"); // Notion applied the append, the response was lost
+        }
+      }
+      if (init.method === "DELETE") blocks = blocks.filter((id) => !url.endsWith(`/blocks/${id}`));
       return { ok: true, status: 200, json: async () => ({}) };
     };
-    return { fetch, calls };
+    return { fetch, calls, blocks: () => blocks };
   }
 
   const PAGE = "36e0ae49f50781939999000000000001";
@@ -232,8 +248,10 @@ describe("Notion sync", () => {
       log: (event, fields) => void logs.push(JSON.stringify({ event, ...fields })),
     });
     expect(result).toEqual({ ok: true });
-    expect(notion.calls.map((c) => c.method)).toEqual(["GET", "PATCH", "DELETE", "DELETE"]);
+    expect(notion.calls.map((c) => c.method)).toEqual(["GET", "PATCH", "GET", "DELETE", "DELETE"]);
     expect(notion.calls[0]!.headers["Notion-Version"]).toBeTruthy();
+    const appended = (notion.calls[1]!.body as { children: unknown[] }).children.length;
+    expect(notion.blocks()).toEqual(Array.from({ length: appended }, (_, i) => `new-${i + 1}`));
     const text = JSON.stringify(notion.calls[1]!.body);
     expect(text).toContain("kroky a vzdálenost: čerstvá");
     expect(text).toContain("tréninky: čerstvá");
@@ -265,18 +283,34 @@ describe("Notion sync", () => {
     expect(last.rows[0]).toEqual({ ok: false, error_code: "notion_http_502" });
   });
 
+  it("a lost append response (append applied, retried) leaves exactly one copy of the new body", async () => {
+    const notion = fakeNotion(undefined, { loseAppendResponses: 1 });
+    const result = await runSync({
+      pool,
+      notion: { token: "t", pageId: PAGE, fetch: notion.fetch, sleep: async () => undefined },
+      strengthTarget: 3,
+      now: new Date(),
+      log: () => undefined,
+    });
+    expect(result).toEqual({ ok: true });
+    const appends = notion.calls.filter((c) => c.method === "PATCH");
+    expect(appends).toHaveLength(2); // retried once
+    const n = (appends[0]!.body as { children: unknown[] }).children.length;
+    expect(notion.blocks()).toEqual(Array.from({ length: n }, (_, i) => `new-${n + i + 1}`)); // only the second copy
+  });
+
   it("retries Notion 429 with Retry-After and finishes the replace", async () => {
     const calls: string[] = [];
     let failed = false;
     const sleeps: number[] = [];
-    const fetch: FetchLike = async (_url, init) => {
+    const notion = fakeNotion();
+    const fetch: FetchLike = async (url, init) => {
       calls.push(init.method);
       if (init.method === "DELETE" && !failed) {
         failed = true;
         return { ok: false, status: 429, headers: { get: (n: string) => (n === "retry-after" ? "2" : null) }, json: async () => ({}) };
       }
-      if (init.method === "GET") return { ok: true, status: 200, json: async () => ({ results: [{ id: "old-1" }], has_more: false }) };
-      return { ok: true, status: 200, json: async () => ({}) };
+      return notion.fetch(url, init);
     };
     const result = await runSync({
       pool,
@@ -286,7 +320,7 @@ describe("Notion sync", () => {
       log: () => undefined,
     });
     expect(result).toEqual({ ok: true });
-    expect(calls).toEqual(["GET", "PATCH", "DELETE", "DELETE"]);
+    expect(calls).toEqual(["GET", "PATCH", "GET", "DELETE", "DELETE", "DELETE"]); // first DELETE got 429, retried
     expect(sleeps).toEqual([2000]);
   });
 
