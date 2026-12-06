@@ -226,6 +226,14 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     expect([f.metrics.status, f.workouts.status]).toEqual(["never", "never"]);
   });
 
+  it("stores a batch with equivalent timestamps (00:00:00 / 00:00:00.000) without a 21000 upsert error", async () => {
+    const result = await storeHealthPayload(pool, parseHealthPayload({ data: { metrics: [{ name: "step_count", data: [
+      { date: "2026-11-10 00:00:00 +0100", qty: 1, source: "iPhone" },
+      { date: "2026-11-10 00:00:00.000 +0100", qty: 2, source: "iPhone" },
+    ] }] } }));
+    expect(result.metrics.inserted).toBe(1);
+  });
+
   it("sums the week's distance before rounding (7 × 1,04 km = 7,3 km)", async () => {
     const days = ["16", "17", "18", "19", "20", "21", "22"];
     await storeHealthPayload(pool, parseHealthPayload({ data: { metrics: [{

@@ -43,13 +43,18 @@ echo "== 3. invalidate ingest token"
 strip_keys "$ETC/ingest.env" '^TARS_HEALTH_INGEST_TOKEN_SHA256=' && echo "token hashes removed" || failed+=("3 token hash")
 
 echo "== 4. clear Notion page, remove Notion secret"
+# The Notion secret is removed only after the page was cleared, so a failed clear can be retried by re-running.
 if grep -q '^TARS_HEALTH_NOTION_TOKEN=' "$ETC/sync.env" 2>/dev/null; then
-  systemd-run --quiet --wait --pipe --collect -p User=tars_health_sync -p EnvironmentFile="$ETC/sync.env" \
-    "$NODE" "$APP/app/tars-health.cjs" clear-notion || failed+=("4 notion page not cleared (clear it by hand)")
+  if systemd-run --quiet --wait --pipe --collect -p User=tars_health_sync -p EnvironmentFile="$ETC/sync.env" \
+    "$NODE" "$APP/app/tars-health.cjs" clear-notion; then
+    strip_keys "$ETC/sync.env" '^TARS_HEALTH_NOTION_(TOKEN|PAGE_ID)=' && echo "Notion secret removed" || failed+=("4 notion secret")
+  else
+    failed+=("4 notion page not cleared; Notion secret kept, re-run decommission (or clear the page by hand)")
+  fi
 else
-  echo "no Notion token configured, page not touched"
+  echo "no Notion token configured (page already cleared or never set up)"
+  strip_keys "$ETC/sync.env" '^TARS_HEALTH_NOTION_PAGE_ID=' || failed+=("4 notion page id")
 fi
-strip_keys "$ETC/sync.env" '^TARS_HEALTH_NOTION_(TOKEN|PAGE_ID)=' && echo "Notion secret removed" || failed+=("4 notion secret")
 
 echo "== 5. delete data"
 db_exists="$(sudo -u postgres psql -Atc "select count(*) from pg_database where datname = 'tars_health'" -d postgres)"

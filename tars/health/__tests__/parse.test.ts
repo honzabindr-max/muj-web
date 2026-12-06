@@ -101,6 +101,20 @@ describe("parseHealthPayload", () => {
     expect(parseHealthPayload({ data: { metrics: [{ name: "step_count" }] } }).present.metrics).toBe(false);
     expect(parseHealthPayload({ data: { metrics: [{ name: "step_count", data: [] }] } }).present.metrics).toBe(true);
     expect(parseHealthPayload({ data: { metrics: [] } }).present.metrics).toBe(true);
+    expect(parseHealthPayload({ data: { metrics: [{ name: "", data: [] }] } }).present.metrics).toBe(false);
+    expect(parseHealthPayload({ data: { metrics: [{ name: " step_count ", data: [{ date: "bad", qty: 1 }] }] } }).present.metrics).toBe(false);
+    expect(parseHealthPayload({ data: { metrics: [{ name: "heart_rate", data: [{ qty: 60 }] }] } }).present.metrics).toBe(true); // ignored, not rejected
+  });
+
+  it("treats 00:00:00 and 00:00:00.000 as one sample (Postgres does) and rejects :60 seconds", () => {
+    const parsed = parseHealthPayload({ data: { metrics: [{ name: "step_count", data: [
+      { date: "2026-12-04 00:00:00 +0100", qty: 1, source: "iPhone" },
+      { date: "2026-12-04 00:00:00.000 +0100", qty: 2, source: "iPhone" },
+      { date: "2026-12-04 00:00:01.500 +0100", qty: 3, source: "iPhone" },
+    ] }] } });
+    expect(parsed.metrics.map((m) => m.local_ts)).toEqual(["2026-12-04T00:00:00", "2026-12-04T00:00:01.5"]);
+    expect(parsed.duplicatesCollapsed).toBe(1);
+    expect(parseHaeDate("2026-12-04 00:00:60 +0100")).toBeNull();
   });
 
   it("puts a workout into the Prague day of its start, whatever the device offset", () => {

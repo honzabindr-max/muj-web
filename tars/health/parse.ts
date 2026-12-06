@@ -48,6 +48,7 @@ export type WorkoutRow = {
 export type RejectReason =
   | "metric_not_object"
   | "metric_missing_name"
+  | "metric_missing_data"
   | "metric_item_not_object"
   | "metric_item_bad_date"
   | "metric_item_bad_characters"
@@ -109,14 +110,16 @@ export function parseHaeDate(value: unknown): ParsedDate | null {
   const year = Number(y);
   if (year < 1900 || year > 2200) return null; // Postgres has no year 0; Date.UTC maps 0–99 to 19xx
   const offset = zone === "Z" ? "Z" : `${zone!.slice(0, 3)}:${zone!.slice(-2)}`;
-  const localTs = `${y}-${mo}-${d}T${h}:${mi}:${s}${frac ? `.${frac}` : ""}`;
+  // Canonical text form: Postgres reads 00:00:00 and 00:00:00.000 as the same timestamp, so the dedupe key must too.
+  const fraction = (frac ?? "").replace(/0+$/, "");
+  const localTs = `${y}-${mo}-${d}T${h}:${mi}:${s}${fraction ? `.${fraction}` : ""}`;
   const iso = `${localTs}${offset}`;
   const epochMs = Date.parse(iso);
   if (!Number.isFinite(epochMs)) return null;
   // Reject impossible calendar dates (Date.parse rolls 2026-02-31 over to March).
   const check = new Date(Date.UTC(year, Number(mo) - 1, Number(d)));
   if (check.getUTCMonth() !== Number(mo) - 1 || check.getUTCDate() !== Number(d)) return null;
-  if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 60) return null;
+  if (Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return null; // :60 would roll over in Postgres
   return { iso, localTs, localDate: `${y}-${mo}-${d}`, epochMs };
 }
 
@@ -259,7 +262,11 @@ function parseMetrics(
       bump(rejected, "metric_missing_name");
       continue;
     }
-    const items = Array.isArray(metric.data) ? metric.data : [];
+    if (!Array.isArray(metric.data)) {
+      bump(rejected, "metric_missing_data");
+      continue;
+    }
+    const items: unknown[] = metric.data;
     if (!ALLOWED_METRIC_SET.has(name)) {
       ignored += items.length;
       continue;
@@ -364,10 +371,6 @@ function parseWorkouts(input: unknown[], rejected: ParsedPayload["rejected"]): {
   return { rows: [...byId.values()], dup: total - byId.size };
 }
 
-function isValidMetricContainer(x: unknown): boolean {
-  return isObject(x) && typeof x.name === "string" && Array.isArray(x.data);
-}
-
 export function parseHealthPayload(body: unknown): ParsedPayload {
   if (!isObject(body) || !isObject(body.data)) {
     throw new PayloadShapeError("expected { data: { metrics?: [], workouts?: [] } }");
@@ -388,10 +391,6 @@ export function parseHealthPayload(body: unknown): ParsedPayload {
   const rejected: ParsedPayload["rejected"] = {};
   const m = parseMetrics(metrics, rejected);
   const w = parseWorkouts(workouts, rejected);
-  const metricItems = metrics.reduce<number>(
-    (n, x) => n + (isObject(x) && ALLOWED_METRIC_SET.has(String(x.name)) && Array.isArray(x.data) ? x.data.length : 0),
-    0,
-  );
   return {
     metrics: m.rows,
     workouts: w.rows,
@@ -399,8 +398,11 @@ export function parseHealthPayload(body: unknown): ParsedPayload {
     duplicatesCollapsed: m.dup + w.dup,
     ignoredMetrics: m.ignored,
     present: {
-      // An all-invalid batch (e.g. metrics: [null]) must not refresh freshness; a valid export with no samples does.
-      metrics: Array.isArray(body.data.metrics) && (m.rows.length > 0 || (metricItems === 0 && metrics.every(isValidMetricContainer))),
+      // Same validation as the rows: a batch that stored nothing and had any metric rejection (e.g. [null], name "",
+      // only bad samples) must not refresh freshness; a valid export with no samples does.
+      metrics:
+        Array.isArray(body.data.metrics) &&
+        (m.rows.length > 0 || !Object.keys(rejected).some((reason) => reason.startsWith("metric_"))),
       workouts: Array.isArray(body.data.workouts) && (workouts.length === 0 || w.rows.length > 0),
     },
   };
