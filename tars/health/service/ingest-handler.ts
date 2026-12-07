@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 
-import { isAuthorizedBearer } from "../auth";
+import { bearerFailure, isAuthorizedBearer } from "../auth";
 import { parseHealthPayload, PayloadShapeError } from "../parse";
 import { storeHealthPayload } from "../store";
 import type { FixedWindowLimiter } from "./rate-limit";
@@ -71,7 +71,8 @@ export async function handleIngest(req: IngestRequest, deps: IngestDeps): Promis
   }
   if (!isAuthorizedBearer(header(req, "authorization"), deps.tokenHashes)) {
     deps.authFailures.hit(req.remoteIp, now);
-    deps.log("ingest_unauthorized");
+    const failure = bearerFailure(header(req, "authorization"));
+    deps.log("ingest_unauthorized", { reason: failure.reason, ...(failure.tokenLength === undefined ? {} : { length: failure.tokenLength }) });
     return { status: 401, body: { error: "unauthorized" } };
   }
   if (!deps.requests.hit("global", now)) {

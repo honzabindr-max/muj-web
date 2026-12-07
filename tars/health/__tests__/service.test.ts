@@ -191,6 +191,18 @@ describe("ingest service (node:http + real Postgres)", () => {
     expect(logged.join("\n")).not.toContain("81.234");
   });
 
+  it("logs why a header was refused (reason + length), never the value", async () => {
+    const wrong = "x".repeat(43);
+    await post("{}", null, { authorization: wrong }); // no "Bearer " prefix
+    await post("{}", wrong); // unknown token
+    await post("{}", "short");
+    const lines = logged.filter((l) => l.includes("ingest_unauthorized"));
+    expect(lines.some((l) => l.includes('"reason":"no_bearer_prefix"') && l.includes('"length":43'))).toBe(true);
+    expect(lines.some((l) => l.includes('"reason":"unknown_token"') && l.includes('"length":43'))).toBe(true);
+    expect(lines.some((l) => l.includes('"reason":"bad_length"') && l.includes('"length":5'))).toBe(true);
+    expect(logged.join("\n")).not.toContain(wrong);
+  });
+
   it("warns when the automation uses 'Since Last Sync'", async () => {
     const res = await post(JSON.stringify({ data: {} }), TOKEN, { "automation-period": "Since Last Sync" });
     expect((await res.json()).warnings).toHaveLength(1);

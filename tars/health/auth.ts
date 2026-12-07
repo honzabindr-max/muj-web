@@ -27,6 +27,21 @@ export function sha256Hex(value: string): string {
 /** Tokens shorter than this are refused before hashing (a generated token is 43 characters). */
 export const MIN_TOKEN_LENGTH = 32;
 
+export type BearerFailure = "missing" | "no_bearer_prefix" | "bad_length" | "unknown_token";
+
+/**
+ * Why a header was refused, for the log (GO 11 diagnosis). Never the value: only a reason code and the length of the
+ * part after "Bearer " (a generated token has 43 characters).
+ */
+export function bearerFailure(header: string | null | undefined): { reason: BearerFailure; tokenLength?: number } {
+  if (!header || header.trim() === "") return { reason: "missing" };
+  const match = /^Bearer[ ]+(\S+)$/.exec(header.trim());
+  if (!match) return { reason: "no_bearer_prefix", tokenLength: Math.min(header.trim().length, 999) };
+  const length = match[1]!.length;
+  if (length < MIN_TOKEN_LENGTH || length > 512) return { reason: "bad_length", tokenLength: Math.min(length, 999) };
+  return { reason: "unknown_token", tokenLength: length };
+}
+
 /**
  * Checks `Authorization: Bearer <token>` against every configured hash. All hashes are compared
  * (no early exit) with timingSafeEqual on equal-length digests.
