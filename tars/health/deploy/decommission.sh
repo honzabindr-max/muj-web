@@ -70,8 +70,8 @@ if [ "$db_rc" -ne 0 ] || ! [[ "$db_exists" =~ ^[01]$ ]]; then
 elif [ "$db_exists" = 1 ]; then
   sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d tars_health \
     -c "set role tars_health_owner" \
-    -c "truncate health_metrics, health_workouts, health_ingest_runs, health_sync_runs" || failed+=("5 truncate")
-  left="$(sudo -u postgres psql -Atd tars_health -c "select (select count(*) from health_metrics)+(select count(*) from health_workouts)+(select count(*) from health_ingest_runs)+(select count(*) from health_sync_runs)")"
+    -c "truncate health_metrics, health_sleep, health_workouts, health_ingest_runs, health_sync_runs" || failed+=("5 truncate")
+  left="$(sudo -u postgres psql -Atd tars_health -c "select (select count(*) from health_metrics)+(select count(*) from health_sleep)+(select count(*) from health_workouts)+(select count(*) from health_ingest_runs)+(select count(*) from health_sync_runs)")"
   bio="$(sudo -u postgres psql -Atd tars_health -c "select count(*) from health_workouts where active_kcal is not null or avg_hr is not null or max_hr is not null")"
   echo "rows left: ${left:-?}; workouts with kcal/heart rate left: ${bio:-?}"
   [ "$left" = 0 ] && [ "$bio" = 0 ] || failed+=("5 data still present or not verifiable (rows ${left:-?}, kcal/heart rate ${bio:-?})")

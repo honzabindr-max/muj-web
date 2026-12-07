@@ -24,13 +24,19 @@ Notion page "🩺 Zdraví — Apple Health" (integration shared with this page o
 🛰 TARS modules read the page (Ranní brief, Nedělní debrief, modul Život). Mapa života is still written only by Plánovač.
 ```
 
-Stored (allowlist, DEC-012 D4): metrics `step_count`, `walking_running_distance` (daily value, device source name as
-dedupe key); workouts id, type, start, end, Prague day, duration, distance and — owner's decision 2026-12-05, GPT re-gate D4a
+Stored (allowlist, DEC-012 D4, widened by the owner's decision D6 on 2026-12-07): the Health Metrics an Apple Watch
+measures (`ALLOWED_METRICS` in `parse.ts`: activity, heart, breathing and oxygen, mobility, environment; daily value,
+device source name as dedupe key; `heart_rate` as daily min / average / max), sleep as one row per night in
+`health_sleep` (hours per stage + start / end, summarised export only); workouts id, type, start, end, Prague day, duration, distance and — owner's decision 2026-12-05, GPT re-gate D4a
 GO option A 2026-12-06 — active energy (kcal), average and max heart rate (one number each per workout). **Not stored:** raw
-JSON, GPS route, heart-rate series, sleep, any other metric (counted as `ignoredMetrics` and dropped). The database
-enforces the metric allowlist, heart rate 20–250 bpm, `avg_hr <= max_hr` and kcal 0–20 000 with check constraints;
+JSON, GPS route, any sample series (heart rate, beat-to-beat HRV, sleep segments), nutrition, glucose, insulin, alcohol,
+sexual activity, body measurements, AFib burden, ECG, symptoms, cycle tracking, medications, state of mind (counted as
+`ignoredMetrics` and dropped; the ingest log names ignored metrics without values, sensitive names never). The database
+enforces the metric allowlist, heart rate 20–250 bpm with min <= avg <= max, sleep stages 0–24 h, workout
+`avg_hr <= max_hr` and kcal 0–20 000 with check constraints;
 missing values are NULL, never 0. kcal and heart rate are **not**
-shown on the Notion page (= not in the LLM context) `install.sh` writes `TARS_HEALTH_PAGE_WORKOUT_DETAILS=0`;
+shown on the Notion page per workout (= not in the LLM context); the page shows only weekly means of the watch metrics
+compared with last week (D6c), described, never judged (D6d). `install.sh` writes `TARS_HEALTH_PAGE_WORKOUT_DETAILS=0`;
 setting it to 1 (variant B) needs a separate re-gate after the 7-day pilot.
 
 Code: `parse.ts` (allowlist parser), `store.ts` (upsert, ingest run log, purge), `summary.ts` (Prague week, dedupe of
@@ -140,7 +146,7 @@ security find-generic-password -s tars-health-ingest -a hae -w | sed 's/^/Author
 Then delete the synthetic rows before the pilot (decommission step 4 only):
 
 ```bash
-ssh hz 'sudo -u postgres psql -q -d tars_health -c "set role tars_health_owner" -c "truncate health_metrics, health_workouts, health_ingest_runs, health_sync_runs"'
+ssh hz 'sudo -u postgres psql -q -d tars_health -c "set role tars_health_owner" -c "truncate health_metrics, health_sleep, health_workouts, health_ingest_runs, health_sync_runs"'
 ```
 
 **GO 10** — rules v0.34 ([RULES-v0.34-PATCH.md](./RULES-v0.34-PATCH.md), Opus writes Notion).
@@ -152,7 +158,8 @@ with the Apple Health app (numbers stay out of chat logs where possible), then r
 - Automation type: REST API. URL `https://tars-health.good-inventions.work/ingest`. Method POST.
 - Headers: `Authorization` = clipboard value from `new-token.sh`.
 - Export format: JSON, **Export Version 2**.
-- Data: **Health Metrics** = only *Step Count* and *Walking + Running Distance*; **Workouts** = on; route data off.
+- Data: one automation **Health Metrics** with every metric the watch measures (anything outside the allowlist is
+  dropped on the server and only counted), one automation **Workouts**; route data off.
   Workout metrics (heart-rate series) only if the workout export lacks average/max heart rate without them; the service
   reduces a series to average + max and never stores it.
 - Date range: **Default** (previous day + today) only. Not **Today**: the last export before midnight would leave the

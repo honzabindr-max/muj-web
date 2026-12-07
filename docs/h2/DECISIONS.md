@@ -319,6 +319,13 @@ Zápis vzniká, kdykoli nejasnost implementace hrozí změnou Product Spec, inva
 - **Lokální důkazy (2026-12-05):** 47/47 testů `tars/health` (po doplnění kcal a tepu; po podmínkách D4a 52/52) (reálný Postgres 17), mimo jiné: žádný sloupec pro raw/GPS/tep/energii, DB odmítne metriku mimo allowlist, marker z payloadu ani token se neobjeví v žádném logu služby, Notion chyba nezapíše tělo odpovědi, DST a týden přes půlnoc v zahraničí, duplicitní trénink Watch + iPhone, zastaralá data, purge. Setup SQL lokálně: role bez hesel, granty ověřené sondami (ingest nesmí delete, sync nesmí update ani create). Log Postgresu: chyba s markerem pod `tars_health_ingest` 0× v logu, kontrolní chyba pod superuserem 2×. Bundle smoke test: 401 / 405 / 200, idempotence, token ani hash 0× v logu.
 - **Rozhodnutí:** ADJUST (GPT brána 2026-12-05) + re-gate D4a GO, volba A (2026-12-06). Další krok: GO ke kroku 2 (ADR včetně D4a). Produkční kroky 5–12 každý se samostatným GO podle `tars/health/README.md`.
 - **Kdo rozhodne:** Honzík (GO), GPT brána znovu po 7denním pilotu.
+- **D6 Rozšíření na všechny metriky z hodinek — rozhodnutí vlastníka 2026-12-07 (GPT brána vynechána výslovně vlastníkem).** Zadání: „Chci všechno, co běžně měří moje hodinky. Spánek, tep, vzduch, cvičení atd.“ Code připravil rozhodovací prompt D6a–D6e s doporučeními; vlastník odpověděl „Já to schvaluji, tak to rovnou udělej“. Platí doporučení Code:
+  - **D6a rozsah = A:** Health Metrics, které měří Apple Watch (aktivita, srdce, dech a kyslík, spánek, prostředí, mobilita, mytí rukou, pády, mindfulness). Mimo: výživa, glukóza, inzulin, alkohol, sexuální aktivita, tělesné míry z vah, AFib burden, a samostatné typy ECG, Heart Rate Notifications, State of Mind, Medications, Cycle Tracking, Symptoms. Allowlist je v `parse.ts` (`ALLOWED_METRICS`) a v DB check constraintu.
+  - **D6b granularita = A:** jen denní agregáty (Summarize Data = Day). Tep jako denní min/ø/max (`qty_min`, `qty`, `qty_max`), spánek jako denní součty fází + začátek/konec (`health_sleep`). Žádné řady vzorků, žádné beat-to-beat HRV.
+  - **D6c stránka = A:** do Notionu (a tím do kontextu TARS) jen týdenní průměry s porovnáním s minulým týdnem a počtem dní s daty. Kcal a tep u jednotlivých tréninků zůstávají mimo stránku (D4a).
+  - **D6d výklad:** TARS čísla jen popisuje (hodnota, trend, dny s daty), žádné zdravotní hodnocení ani diagnóza; při obavách odkáže na lékaře.
+  - **D6e:** decommission i purge mažou i `health_sleep`; ignorované metriky se v logu ingestu vypisují jen názvem (bez hodnot) a názvy z citlivých kategorií se nevypisují vůbec, aby šlo dohledat nesoulad názvů HAE.
+
 
 ## Authority map
 

@@ -1,10 +1,10 @@
 import type { Pool, PoolClient } from "pg";
 
-import type { MetricRow, ParsedPayload, WorkoutRow } from "./parse";
+import type { MetricRow, ParsedPayload, SleepRow, WorkoutRow } from "./parse";
 
 export type UpsertCounts = { inserted: number; updated: number; unchanged: number };
 
-export type IngestResult = { metrics: UpsertCounts; workouts: UpsertCounts };
+export type IngestResult = { metrics: UpsertCounts; sleep: UpsertCounts; workouts: UpsertCounts };
 
 const CHUNK = 2_000;
 
@@ -18,15 +18,36 @@ const CHUNK = 2_000;
 const METRICS_SQL = `
   with input as (
     select * from jsonb_to_recordset($1::jsonb) as x(
-      name text, metric_date timestamptz, local_ts timestamp, local_date date, source text, units text, qty float8)
+      name text, metric_date timestamptz, local_ts timestamp, local_date date, source text, units text, qty float8,
+      qty_min float8, qty_max float8)
   )
-  insert into health_metrics as t (name, metric_date, local_ts, local_date, source, units, qty)
-  select name, metric_date, local_ts, local_date, source, units, qty from input
+  insert into health_metrics as t (name, metric_date, local_ts, local_date, source, units, qty, qty_min, qty_max)
+  select name, metric_date, local_ts, local_date, source, units, qty, qty_min, qty_max from input
   on conflict on constraint health_metrics_key do update set
     metric_date = excluded.metric_date, local_date = excluded.local_date, units = excluded.units,
-    qty = excluded.qty, updated_at = now()
-  where (t.metric_date, t.local_date, t.units, t.qty)
-    is distinct from (excluded.metric_date, excluded.local_date, excluded.units, excluded.qty)
+    qty = excluded.qty, qty_min = excluded.qty_min, qty_max = excluded.qty_max, updated_at = now()
+  where (t.metric_date, t.local_date, t.units, t.qty, t.qty_min, t.qty_max)
+    is distinct from (excluded.metric_date, excluded.local_date, excluded.units, excluded.qty, excluded.qty_min, excluded.qty_max)
+  returning (xmax = 0) as inserted`;
+
+const SLEEP_COLUMNS = `total_sleep_h, asleep_h, core_h, deep_h, rem_h, awake_h, in_bed_h, sleep_start, sleep_end, in_bed_start, in_bed_end`;
+
+const SLEEP_SQL = `
+  with input as (
+    select * from jsonb_to_recordset($1::jsonb) as x(
+      local_date date, source text, total_sleep_h float8, asleep_h float8, core_h float8, deep_h float8, rem_h float8,
+      awake_h float8, in_bed_h float8, sleep_start timestamptz, sleep_end timestamptz, in_bed_start timestamptz,
+      in_bed_end timestamptz)
+  )
+  insert into health_sleep as t (local_date, source, ${SLEEP_COLUMNS})
+  select local_date, source, ${SLEEP_COLUMNS} from input
+  on conflict on constraint health_sleep_key do update set
+    total_sleep_h = excluded.total_sleep_h, asleep_h = excluded.asleep_h, core_h = excluded.core_h,
+    deep_h = excluded.deep_h, rem_h = excluded.rem_h, awake_h = excluded.awake_h, in_bed_h = excluded.in_bed_h,
+    sleep_start = excluded.sleep_start, sleep_end = excluded.sleep_end, in_bed_start = excluded.in_bed_start,
+    in_bed_end = excluded.in_bed_end, updated_at = now()
+  where (${SLEEP_COLUMNS.split(", ").map((c) => `t.${c}`).join(", ")})
+    is distinct from (${SLEEP_COLUMNS.split(", ").map((c) => `excluded.${c}`).join(", ")})
   returning (xmax = 0) as inserted`;
 
 const WORKOUTS_SQL = `
@@ -49,8 +70,9 @@ const WORKOUTS_SQL = `
 
 const RUN_SQL = `
   insert into health_ingest_runs (metrics_received, workouts_received, metrics_inserted, metrics_updated,
-    workouts_inserted, workouts_updated, rejected, ignored_metrics, max_local_date, metrics_present, workouts_present)
-  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`;
+    workouts_inserted, workouts_updated, rejected, ignored_metrics, max_local_date, metrics_present, workouts_present,
+    sleep_received, sleep_inserted, sleep_updated)
+  values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`;
 
 async function upsertChunks<T>(client: PoolClient, sql: string, rows: T[]): Promise<UpsertCounts> {
   const counts: UpsertCounts = { inserted: 0, updated: 0, unchanged: 0 };
@@ -65,7 +87,7 @@ async function upsertChunks<T>(client: PoolClient, sql: string, rows: T[]): Prom
   return counts;
 }
 
-function newestDay(rows: MetricRow[]): string | null {
+function newestDay(rows: { local_date: string }[]): string | null {
   let max: string | null = null;
   for (const row of rows) if (max === null || row.local_date > max) max = row.local_date;
   return max;
@@ -76,6 +98,7 @@ export async function storeHealthPayload(pool: Pool, parsed: ParsedPayload): Pro
   try {
     await client.query("begin");
     const metrics = await upsertChunks<MetricRow>(client, METRICS_SQL, parsed.metrics);
+    const sleep = await upsertChunks<SleepRow>(client, SLEEP_SQL, parsed.sleep);
     const workouts = await upsertChunks<WorkoutRow>(client, WORKOUTS_SQL, parsed.workouts);
     const rejected = Object.values(parsed.rejected).reduce((n, v) => n + (v ?? 0), 0);
     await client.query(RUN_SQL, [
@@ -87,12 +110,15 @@ export async function storeHealthPayload(pool: Pool, parsed: ParsedPayload): Pro
       workouts.updated,
       rejected,
       parsed.ignoredMetrics,
-      newestDay(parsed.metrics),
+      newestDay([...parsed.metrics, ...parsed.sleep]),
       parsed.present.metrics,
       parsed.present.workouts,
+      parsed.sleep.length,
+      sleep.inserted,
+      sleep.updated,
     ]);
     await client.query("commit");
-    return { metrics, workouts };
+    return { metrics, sleep, workouts };
   } catch (error) {
     await client.query("rollback").catch(() => undefined);
     throw error;
@@ -101,18 +127,21 @@ export async function storeHealthPayload(pool: Pool, parsed: ParsedPayload): Pro
   }
 }
 
+/** Every table with health data or run logs (purge, decommission). */
+export const HEALTH_TABLES = ["health_metrics", "health_sleep", "health_workouts", "health_ingest_runs", "health_sync_runs"] as const;
+
 /** Deletes every stored health row and run log (decommission / owner request). Returns deleted row counts. */
 export async function purgeHealthData(pool: Pool): Promise<Record<string, number>> {
   const client = await pool.connect();
   try {
     await client.query("begin");
     const counts: Record<string, number> = {};
-    for (const table of ["health_metrics", "health_workouts", "health_ingest_runs", "health_sync_runs"]) {
+    for (const table of HEALTH_TABLES) {
       const result = await client.query(`select count(*)::int as n from ${table}`);
       counts[table] = result.rows[0].n;
     }
     // TRUNCATE replaces the table files (DELETE would leave dead tuples on disk until vacuum).
-    await client.query("truncate health_metrics, health_workouts, health_ingest_runs, health_sync_runs");
+    await client.query(`truncate ${HEALTH_TABLES.join(", ")}`);
     await client.query("commit");
     return counts;
   } catch (error) {

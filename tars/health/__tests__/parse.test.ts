@@ -27,11 +27,18 @@ describe("parseHaeDate", () => {
 });
 
 describe("parseHealthPayload", () => {
-  it("keeps only the allowlist from the v2 sample (DEC-012 D4)", () => {
+  it("keeps the watch metrics from the v2 sample (DEC-012 D4 + D6)", () => {
     const parsed = parseHealthPayload(loadFixture());
-    expect(parsed.metrics).toHaveLength(6); // step_count 3 + walking_running_distance 3
-    expect(new Set(parsed.metrics.map((m) => m.name))).toEqual(new Set(ALLOWED_METRICS));
-    expect(parsed.ignoredMetrics).toBe(3); // heart_rate, active_energy, sleep_analysis
+    expect(parsed.metrics).toHaveLength(8); // step_count 3 + walking_running_distance 3 + heart_rate 1 + active_energy 1
+    expect(new Set(parsed.metrics.map((m) => m.name))).toEqual(new Set(["step_count", "walking_running_distance", "heart_rate", "active_energy"]));
+    expect(parsed.metrics.every((m) => (ALLOWED_METRICS as readonly string[]).includes(m.name))).toBe(true);
+    expect(parsed.metrics.find((m) => m.name === "heart_rate")).toMatchObject({ qty: 71, qty_min: 52, qty_max: 148, units: "count/min" });
+    expect(parsed.sleep).toEqual([{
+      local_date: "2026-12-04", source: "Apple Watch", total_sleep_h: 6.9, asleep_h: 0, core_h: 3.9, deep_h: 1.1, rem_h: 1.9,
+      awake_h: null, in_bed_h: null, sleep_start: "2026-12-03T23:20:00+01:00", sleep_end: "2026-12-04T06:40:00+01:00",
+      in_bed_start: null, in_bed_end: null,
+    }]);
+    expect(parsed.ignoredMetrics).toBe(0);
     expect(parsed.workouts).toHaveLength(3);
     expect(parsed.rejected).toEqual({});
     expect(parsed.present).toEqual({ metrics: true, workouts: true });
@@ -57,7 +64,7 @@ describe("parseHealthPayload", () => {
   it("never carries GPS, heart-rate series, other metrics or raw JSON into the rows", () => {
     const parsed = parseHealthPayload(loadFixture());
     const text = JSON.stringify(parsed);
-    for (const banned of ["route", "latitude", "longitude", "heartRate", "heartRateData", "Avg", "activeEnergy", "totalSleep", "heart_rate", "isIndoor"]) {
+    for (const banned of ["route", "latitude", "longitude", "heartRate", "heartRateData", "Avg", "activeEnergy", "totalSleep", "isIndoor"]) {
       expect(text).not.toContain(banned);
     }
     for (const w of parsed.workouts) {
@@ -103,7 +110,47 @@ describe("parseHealthPayload", () => {
     expect(parseHealthPayload({ data: { metrics: [] } }).present.metrics).toBe(true);
     expect(parseHealthPayload({ data: { metrics: [{ name: "", data: [] }] } }).present.metrics).toBe(false);
     expect(parseHealthPayload({ data: { metrics: [{ name: " step_count ", data: [{ date: "bad", qty: 1 }] }] } }).present.metrics).toBe(false);
-    expect(parseHealthPayload({ data: { metrics: [{ name: "heart_rate", data: [{ qty: 60 }] }] } }).present.metrics).toBe(true); // ignored, not rejected
+    expect(parseHealthPayload({ data: { metrics: [{ name: "blood_glucose", data: [{ qty: 60 }] }] } }).present.metrics).toBe(true); // ignored, not rejected
+    expect(parseHealthPayload({ data: { metrics: [{ name: "sleep_analysis", data: [{ date: "2026-12-04 00:00:00 +0100", totalSleep: 7 }] }] } }).present.metrics).toBe(true);
+  });
+
+  it("D6: heart-rate metrics must be 20–250 bpm with min <= avg <= max; other metrics need a finite qty", () => {
+    const hr = (item: Record<string, unknown>, name = "heart_rate") =>
+      parseHealthPayload({ data: { metrics: [{ name, units: "count/min", data: [{ date: "2026-12-04 00:00:00 +0100", source: "Apple Watch", ...item }] }] } });
+    expect(hr({ Min: 48, Avg: 66, Max: 171 }).metrics[0]).toMatchObject({ qty: 66, qty_min: 48, qty_max: 171 });
+    expect(hr({ Avg: 66 }).metrics[0]).toMatchObject({ qty: 66, qty_min: null, qty_max: null });
+    expect(hr({ Min: 70, Avg: 66, Max: 171 }).rejected).toEqual({ metric_item_out_of_range: 1 });
+    expect(hr({ Min: 10, Avg: 66, Max: 171 }).rejected).toEqual({ metric_item_out_of_range: 1 });
+    expect(hr({ qty: 300 }, "resting_heart_rate").rejected).toEqual({ metric_item_out_of_range: 1 });
+    expect(hr({ qty: 54, Min: 40 }, "resting_heart_rate").metrics[0]).toMatchObject({ qty: 54, qty_min: null, qty_max: null });
+    expect(hr({ qty: 1e12 }, "active_energy").rejected).toEqual({ metric_item_out_of_range: 1 });
+  });
+
+  it("D6: sleep is kept only as the daily summary (hours per stage); segment exports are rejected", () => {
+    const sleep = (items: Record<string, unknown>[], units = "hr") => parseHealthPayload({ data: { metrics: [{ name: "sleep_analysis", units, data: items }] } });
+    const day = { date: "2026-12-05 00:00:00 +0100", source: "Apple Watch" };
+    expect(sleep([{ ...day, totalSleep: 7.25, deep: 1, rem: 30 }]).sleep[0]).toMatchObject({ total_sleep_h: 7.25, deep_h: 1, rem_h: null }); // 30 h → null
+    expect(sleep([{ ...day, totalSleep: 420, inBed: 480 }], "min").sleep[0]).toMatchObject({ total_sleep_h: 7, in_bed_h: 8 });
+    const segment = sleep([{ ...day, start: day.date, end: "2026-12-05 00:30:00 +0100", qty: 0.5, value: "Core" }]);
+    expect(segment.sleep).toEqual([]);
+    expect(segment.rejected).toEqual({ metric_sleep_not_summarized: 1 });
+    const twice = sleep([{ ...day, totalSleep: 6 }, { ...day, totalSleep: 6.5 }]);
+    expect(twice.sleep).toHaveLength(1);
+    expect(twice.sleep[0]!.total_sleep_h).toBe(6.5);
+    expect(twice.duplicatesCollapsed).toBe(1);
+  });
+
+  it("D6: ignored metrics are counted and named, but sensitive names never appear", () => {
+    const parsed = parseHealthPayload({
+      data: {
+        metrics: ["body_mass", "dietary_energy", "sexual_activity", "blood_glucose", "menstrual_flow", "Bad Name"].map((name) => ({
+          name, data: [{ date: "2026-12-04 00:00:00 +0100", qty: 1 }],
+        })),
+      },
+    });
+    expect(parsed.metrics).toEqual([]);
+    expect(parsed.ignoredMetrics).toBe(6);
+    expect(parsed.ignoredNames).toEqual(["body_mass"]);
   });
 
   it("treats 00:00:00 and 00:00:00.000 as one sample (Postgres does) and rejects :60 seconds", () => {

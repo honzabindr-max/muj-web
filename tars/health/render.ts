@@ -1,5 +1,5 @@
 import { pragueDate } from "./parse";
-import { addDays, type Freshness, type RhythmEvidence, type TypeFreshness, type WeekSummary, type WorkoutItem } from "./summary";
+import { addDays, type BodySummary, type Freshness, type RhythmEvidence, type TypeFreshness, type WeekSummary, type WorkoutItem } from "./summary";
 
 /**
  * Page model for the Notion page "🩺 Zdraví — Apple Health" (DEC-012 D2, page contract).
@@ -57,6 +57,8 @@ export type PageInput = {
    * allows storing them only; showing them (variant B) needs a separate re-gate after the 7-day pilot.
    */
   workoutDetails?: boolean;
+  /** Weekly averages of the watch metrics (DEC-012 D6c). Omitted = section not shown. */
+  body?: BodySummary;
 };
 
 /** The page is valid this long after a sync; the timer syncs daily, so a valid page is always newer than this. */
@@ -101,7 +103,7 @@ function freshnessCallout(f: Freshness, syncedAt: string, maxAgeHours: number, w
     type: "callout",
     emoji,
     text:
-      `Stav dat — ${typeState("kroky a vzdálenost", f.metrics, maxAgeHours)}; ${typeState("tréninky", f.workouts, maxAgeHours)}. ` +
+      `Stav dat — ${typeState("metriky z hodinek (kroky, spánek, tep…)", f.metrics, maxAgeHours)}; ${typeState("tréninky", f.workouts, maxAgeHours)}. ` +
       `Stránka platí do ${validUntil}; po tomto čase ji celou ber jako ZASTARALOU. ` +
       "Co není čerstvé, není nula a není zanedbání.",
   };
@@ -154,6 +156,8 @@ export function renderHealthPage(input: PageInput): PageBlock[] {
     blocks.push({ type: "bullet", text: `Sloučené duplicitní tréninky (Watch + iPhone): ${s.duplicateWorkoutsMerged}` });
   }
 
+  if (input.body) blocks.push(...bodyBlocks(input.body, metricsTrusted));
+
   blocks.push({ type: "heading", text: "Posledních 5 tréninků" });
   if (workouts.length === 0) {
     blocks.push({ type: "bullet", text: "Žádné tréninky v datech." });
@@ -166,6 +170,45 @@ export function renderHealthPage(input: PageInput): PageBlock[] {
       blocks.push({ type: "bullet", text: `${csDayShort(w.pragueDate)} ${TIME.format(new Date(w.start))} ${w.type} · ${cs(w.minutes)} min${km}${details}` });
     }
   }
+  return blocks;
+}
+
+function weekValue(value: number | null, days: number, of: number, unit: string, digits: number): string {
+  return value === null ? `bez dat (≠ nula)` : `ø ${cs(value, digits)} ${unit} (dny s daty ${days}/${of})`;
+}
+
+/**
+ * DEC-012 D6c/D6d: weekly means only, compared with last week, with days that have data. Description, no judgement.
+ * A metric with no data in either week is left out (the paragraph says that this is not a zero).
+ */
+function bodyBlocks(b: BodySummary, trusted: boolean): PageBlock[] {
+  const suffix = trusted ? "" : " · data neúplná";
+  const blocks: PageBlock[] = [
+    { type: "heading", text: "Tělo a spánek (týdenní průměry)" },
+    {
+      type: "paragraph",
+      text:
+        "Jen popis čísel a trendu z hodinek, ne zdravotní hodnocení ani diagnóza; při obavách lékař. " +
+        "Tento týden = po–dnes, minulý týden = celý po–ne. Metrika bez dat se nezobrazuje a není nula.",
+    },
+  ];
+  const s = b.sleep;
+  if (s.nights > 0 || s.lastNights > 0) {
+    const now =
+      s.avgHours === null
+        ? "tento týden bez dat (≠ nula)"
+        : `ø ${cs(s.avgHours, 1)} h/noc (noci s daty ${s.nights}/${b.daysElapsed})` +
+          `${s.avgDeep === null ? "" : ` · hluboký ø ${cs(s.avgDeep, 1)} h`}${s.avgRem === null ? "" : ` · REM ø ${cs(s.avgRem, 1)} h`}`;
+    const before = s.lastAvgHours === null ? "" : ` · minulý týden ø ${cs(s.lastAvgHours, 1)} h/noc (${s.lastNights}/7)`;
+    blocks.push({ type: "bullet", text: `Spánek: ${now}${before}${suffix}` });
+  }
+  for (const line of b.lines) {
+    if (line.thisDays === 0 && line.lastDays === 0) continue;
+    const now = line.thisWeek === null ? "tento týden bez dat (≠ nula)" : weekValue(line.thisWeek, line.thisDays, b.daysElapsed, line.unit, line.digits);
+    const before = line.lastWeek === null ? "" : ` · minulý týden ø ${cs(line.lastWeek, line.digits)} ${line.unit} (${line.lastDays}/7)`;
+    blocks.push({ type: "bullet", text: `${line.label}: ${now}${before}${suffix}` });
+  }
+  if (blocks.length === 2) blocks.push({ type: "bullet", text: "Zatím žádná data z hodinek kromě kroků a vzdálenosti (≠ nula)." });
   return blocks;
 }
 
