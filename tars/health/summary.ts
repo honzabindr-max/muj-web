@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from "pg";
 /** A pool or one client inside a transaction (the sync reads everything from one snapshot). */
 export type Db = Pool | PoolClient;
 
-import { toMetres } from "./parse";
+import { toKcal, toMetres } from "./parse";
 
 /**
  * Read side for the TARS area "🏋️ Tělo" (Mapa života). Answers "kolik jsem tento týden nachodil",
@@ -275,4 +275,147 @@ export type RhythmEvidence = { done: number; target: number; missing: number; me
 export function strengthRhythmEvidence(summary: WeekSummary, target: number): RhythmEvidence {
   const done = summary.strengthDays.length;
   return { done, target, missing: Math.max(0, Math.ceil(target) - done), met: done >= target };
+}
+
+/**
+ * Weekly averages of the watch metrics (DEC-012 D6c = A): this week (Monday..today) vs the whole previous week.
+ * Daily value per metric: per source the day's rows are summed ("sum" metrics, e.g. exercise minutes) or averaged
+ * ("avg" metrics, e.g. resting heart rate); across sources a "sum" metric takes the largest source (Watch and iPhone
+ * must not add up) and an "avg" metric the mean. The week value is the mean of the days with data; a day without
+ * data is never a zero. Description only, no health judgement (D6d).
+ */
+export type BodyMetricSpec = {
+  name: string;
+  label: string;
+  unit: string;
+  kind: "sum" | "avg";
+  digits: number;
+  convert?: (qty: number, units: string | null) => number | null;
+};
+
+const percent = (qty: number) => (qty <= 1 ? qty * 100 : qty); // HealthKit may send 0.97 for 97 %
+
+export const BODY_METRICS: readonly BodyMetricSpec[] = [
+  { name: "resting_heart_rate", label: "Klidový tep", unit: "bpm", kind: "avg", digits: 0 },
+  { name: "heart_rate_variability", label: "Variabilita tepu (HRV)", unit: "ms", kind: "avg", digits: 0 },
+  { name: "walking_heart_rate_average", label: "Tep při chůzi", unit: "bpm", kind: "avg", digits: 0 },
+  { name: "respiratory_rate", label: "Dechová frekvence", unit: "dechů/min", kind: "avg", digits: 1 },
+  { name: "blood_oxygen_saturation", label: "Kyslík v krvi (SpO₂)", unit: "%", kind: "avg", digits: 0, convert: percent },
+  { name: "vo2_max", label: "VO₂ max", unit: "ml/kg/min", kind: "avg", digits: 1 },
+  { name: "apple_exercise_time", label: "Cvičení (kroužek)", unit: "min/den", kind: "sum", digits: 0 },
+  { name: "apple_stand_hour", label: "Hodiny se stáním", unit: "h/den", kind: "sum", digits: 1 },
+  { name: "active_energy", label: "Aktivní energie", unit: "kcal/den", kind: "sum", digits: 0, convert: toKcal },
+  { name: "flights_climbed", label: "Vystoupaná patra", unit: "pater/den", kind: "sum", digits: 0 },
+  { name: "time_in_daylight", label: "Denní světlo", unit: "min/den", kind: "sum", digits: 0 },
+  { name: "environmental_audio_exposure", label: "Hluk okolí", unit: "dB", kind: "avg", digits: 0 },
+];
+
+export type BodyLine = {
+  name: string;
+  label: string;
+  unit: string;
+  digits: number;
+  thisWeek: number | null; // mean over days with data, null = no data
+  thisDays: number;
+  lastWeek: number | null;
+  lastDays: number;
+};
+
+export type SleepWeek = {
+  avgHours: number | null;
+  avgDeep: number | null;
+  avgRem: number | null;
+  nights: number;
+  lastAvgHours: number | null;
+  lastNights: number;
+};
+
+export type BodySummary = { lines: BodyLine[]; sleep: SleepWeek; daysElapsed: number };
+
+const mean = (values: number[]) => (values.length === 0 ? null : values.reduce((n, v) => n + v, 0) / values.length);
+
+export async function bodySummary(db: Db, today: string): Promise<BodySummary> {
+  const monday = mondayOf(today);
+  const sunday = addDays(monday, 6);
+  const lastDay = today < sunday ? today : sunday;
+  const prevMonday = addDays(monday, -7);
+  const prevSunday = addDays(monday, -1);
+  const specs = new Map(BODY_METRICS.map((m) => [m.name, m]));
+
+  const { rows } = await db.query<{ name: string; local_date: string; source: string; units: string | null; qty: number }>(
+    `select name, to_char(local_date, 'YYYY-MM-DD') as local_date, source, units, qty
+       from health_metrics where local_date between $1 and $2 and name = any($3)`,
+    [prevMonday, lastDay, [...specs.keys()]],
+  );
+  // name|day|source -> values
+  const perSource = new Map<string, number[]>();
+  for (const row of rows) {
+    const spec = specs.get(row.name)!;
+    const value = spec.convert ? spec.convert(row.qty, row.units) : row.qty;
+    if (value === null || !Number.isFinite(value)) continue;
+    const key = `${row.name}|${row.local_date}|${row.source}`;
+    perSource.set(key, [...(perSource.get(key) ?? []), value]);
+  }
+  // name|day -> per-source daily values
+  const perDaySources = new Map<string, number[]>();
+  for (const [key, values] of perSource) {
+    const [name, day] = key.split("|");
+    const spec = specs.get(name!)!;
+    const daily = spec.kind === "sum" ? values.reduce((n, v) => n + v, 0) : mean(values)!;
+    const dayKey = `${name}|${day}`;
+    perDaySources.set(dayKey, [...(perDaySources.get(dayKey) ?? []), daily]);
+  }
+  const dailyValue = (name: string, day: string): number | null => {
+    const values = perDaySources.get(`${name}|${day}`);
+    if (!values) return null;
+    return specs.get(name)!.kind === "sum" ? Math.max(...values) : mean(values);
+  };
+  const daysBetween = (from: string, to: string) => {
+    const out: string[] = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+    return out;
+  };
+  const thisDays = daysBetween(monday, lastDay);
+  const prevDays = daysBetween(prevMonday, prevSunday);
+
+  const lines: BodyLine[] = BODY_METRICS.map((spec) => {
+    const now = thisDays.map((d) => dailyValue(spec.name, d)).filter((v): v is number => v !== null);
+    const before = prevDays.map((d) => dailyValue(spec.name, d)).filter((v): v is number => v !== null);
+    return {
+      name: spec.name,
+      label: spec.label,
+      unit: spec.unit,
+      digits: spec.digits,
+      thisWeek: mean(now),
+      thisDays: now.length,
+      lastWeek: mean(before),
+      lastDays: before.length,
+    };
+  });
+
+  // Sleep: per night the source with the longest total (Watch vs. a sleep app must not add up).
+  const sleepRows = await db.query<{ local_date: string; total: number | null; deep: number | null; rem: number | null }>(
+    `select distinct on (local_date) to_char(local_date, 'YYYY-MM-DD') as local_date,
+            coalesce(total_sleep_h, in_bed_h) as total, deep_h as deep, rem_h as rem
+       from health_sleep where local_date between $1 and $2 and coalesce(total_sleep_h, in_bed_h) is not null
+      order by local_date, coalesce(total_sleep_h, in_bed_h) desc`,
+    [prevMonday, lastDay],
+  );
+  const nightsNow = sleepRows.rows.filter((r) => r.local_date >= monday);
+  const nightsBefore = sleepRows.rows.filter((r) => r.local_date <= prevSunday);
+  const pick = (list: typeof nightsNow, f: (r: (typeof nightsNow)[number]) => number | null) =>
+    mean(list.map(f).filter((v): v is number => v !== null));
+
+  return {
+    lines,
+    sleep: {
+      avgHours: pick(nightsNow, (r) => r.total),
+      avgDeep: pick(nightsNow, (r) => r.deep),
+      avgRem: pick(nightsNow, (r) => r.rem),
+      nights: nightsNow.length,
+      lastAvgHours: pick(nightsBefore, (r) => r.total),
+      lastNights: nightsBefore.length,
+    },
+    daysElapsed: thisDays.length,
+  };
 }

@@ -128,9 +128,13 @@ export async function handleIngest(req: IngestRequest, deps: IngestDeps): Promis
       metrics: parsed.metrics.length,
       workouts: parsed.workouts.length,
       inserted: stored.metrics.inserted + stored.workouts.inserted,
-      updated: stored.metrics.updated + stored.workouts.updated,
+      sleep: parsed.sleep.length,
+      inserted_sleep: stored.sleep.inserted,
+      updated: stored.metrics.updated + stored.sleep.updated + stored.workouts.updated,
       rejected,
       ignored: parsed.ignoredMetrics,
+      // Names only (no values), sensitive categories left out (parse.ts): shows HAE metric names outside the allowlist.
+      ignored_names: parsed.ignoredNames.join(",").slice(0, 1000),
       since_last_sync: sinceLastSync,
     });
     return {
@@ -140,6 +144,7 @@ export async function handleIngest(req: IngestRequest, deps: IngestDeps): Promis
         ...stored,
         rejected: parsed.rejected,
         ignoredMetrics: parsed.ignoredMetrics,
+        ignoredNames: parsed.ignoredNames,
         duplicatesCollapsed: parsed.duplicatesCollapsed,
         warnings,
       },

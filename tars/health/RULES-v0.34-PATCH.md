@@ -17,6 +17,10 @@ Znění sekcí v0.33 jsem tady necitoval; vkládá se jako doplněk k uvedeným 
 >    zanedbání. Totéž pro kroky a vzdálenost. Když už uplynulo „Stránka platí do …“, ber celou stránku jako ZASTARALOU,
 >    i když callout říká ✅. Den uvedený jako „bez dat“ není nula a není zanedbání.
 > 5. Do Mapy života se nikdy nepřepisují čísla ze stránky (kroky, km) — jen potvrzené splnění rytmu přes Plánovač.
+> 6. (DEC-012 D6, 2026-12-07) Oddíl „Tělo a spánek (týdenní průměry)“ (spánek, klidový tep, HRV, kyslík, dech, cvičení,
+>    stání, energie, světlo, hluk) TARS jen popisuje: hodnota, trend proti minulému týdnu, dny s daty. Žádné zdravotní
+>    hodnocení, diagnóza ani rada k léčbě; při dotazu na zdravotní význam odkáže na lékaře. Metrika, která na stránce
+>    chybí, nemá data — není nula. Platí stav dat z calloutu (metriky z hodinek) a „Stránka platí do“.
 
 ## 2. Nedělní debrief — krok „Detektor zanedbávání“
 

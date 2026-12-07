@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import { createHealthPool } from "../db/pool";
 import { clearPage, NotionSyncError, replacePageContent, type FetchLike } from "../notion";
 import { renderHealthPage } from "../render";
-import { DEFAULT_MAX_AGE_HOURS, freshness, lastWorkouts, pragueToday, strengthRhythmEvidence, weekSummary } from "../summary";
+import { bodySummary, DEFAULT_MAX_AGE_HOURS, freshness, lastWorkouts, pragueToday, strengthRhythmEvidence, weekSummary } from "../summary";
 import type { LogFn } from "./ingest-handler";
 import { jsonLog } from "./log";
 
@@ -35,11 +35,12 @@ export async function runSync(deps: SyncDeps): Promise<{ ok: boolean; errorCode?
     // One read-only REPEATABLE READ snapshot: an ingest committing between the queries must not mix old summary
     // with new freshness / workouts on the page.
     const client = await deps.pool.connect();
-    let snapshot: { summary: Awaited<ReturnType<typeof weekSummary>>; workouts: Awaited<ReturnType<typeof lastWorkouts>>; fresh: Awaited<ReturnType<typeof freshness>> };
+    let snapshot: { summary: Awaited<ReturnType<typeof weekSummary>>; body: Awaited<ReturnType<typeof bodySummary>>; workouts: Awaited<ReturnType<typeof lastWorkouts>>; fresh: Awaited<ReturnType<typeof freshness>> };
     try {
       await client.query("begin isolation level repeatable read read only");
       snapshot = {
         summary: await weekSummary(client, today),
+        body: await bodySummary(client, today),
         workouts: await lastWorkouts(client, 5),
         fresh: await freshness(client, deps.now, maxAgeHours),
       };
@@ -59,6 +60,7 @@ export async function runSync(deps: SyncDeps): Promise<{ ok: boolean; errorCode?
       syncedAt: deps.now.toISOString(),
       maxAgeHours,
       workoutDetails: deps.workoutDetails ?? false,
+      body: snapshot.body,
     });
     const result = await replacePageContent(deps.notion, blocks);
     deps.log("sync_ok", { appended: result.appended, deleted: result.deleted });

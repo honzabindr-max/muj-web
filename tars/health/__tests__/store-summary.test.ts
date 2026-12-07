@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseHealthPayload } from "../parse";
 import { pageToText, pageValidUntilMs, renderHealthPage } from "../render";
 import { purgeHealthData, storeHealthPayload } from "../store";
-import { freshness, lastWorkouts, mergeOverlappingWorkouts, mondayOf, strengthRhythmEvidence, weekSummary } from "../summary";
+import { bodySummary, freshness, lastWorkouts, mergeOverlappingWorkouts, mondayOf, strengthRhythmEvidence, weekSummary } from "../summary";
 import { createTestDatabase, dropTestDatabase, loadFixture } from "./helpers";
 
 const DB_NAME = "tars_health_test_store_summary";
@@ -30,29 +30,49 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
   it("is idempotent: the same payload twice inserts once and logs two ingest runs", async () => {
     const first = await storeHealthPayload(pool, parseHealthPayload(loadFixture()));
     expect(first).toEqual({
-      metrics: { inserted: 6, updated: 0, unchanged: 0 },
+      metrics: { inserted: 8, updated: 0, unchanged: 0 },
+      sleep: { inserted: 1, updated: 0, unchanged: 0 },
       workouts: { inserted: 3, updated: 0, unchanged: 0 },
     });
     const second = await storeHealthPayload(pool, parseHealthPayload(loadFixture()));
     expect(second).toEqual({
-      metrics: { inserted: 0, updated: 0, unchanged: 6 },
+      metrics: { inserted: 0, updated: 0, unchanged: 8 },
+      sleep: { inserted: 0, updated: 0, unchanged: 1 },
       workouts: { inserted: 0, updated: 0, unchanged: 3 },
     });
     const counts = await pool.query(
       "select (select count(*) from health_metrics)::int m, (select count(*) from health_workouts)::int w, (select count(*) from health_ingest_runs)::int r",
     );
-    expect(counts.rows[0]).toEqual({ m: 6, w: 3, r: 2 });
-    const run = await pool.query("select metrics_received, ignored_metrics, rejected, to_char(max_local_date,'YYYY-MM-DD') d from health_ingest_runs order by id limit 1");
-    expect(run.rows[0]).toEqual({ metrics_received: 6, ignored_metrics: 3, rejected: 0, d: "2026-12-04" });
+    expect(counts.rows[0]).toEqual({ m: 8, w: 3, r: 2 });
+    const run = await pool.query("select metrics_received, sleep_received, sleep_inserted, ignored_metrics, rejected, to_char(max_local_date,'YYYY-MM-DD') d from health_ingest_runs order by id limit 1");
+    expect(run.rows[0]).toEqual({ metrics_received: 8, sleep_received: 1, sleep_inserted: 1, ignored_metrics: 0, rejected: 0, d: "2026-12-04" });
   });
 
   it("the database refuses a metric outside the allowlist even if the parser were bypassed", async () => {
     await expect(
-      pool.query("insert into health_metrics (name, metric_date, local_ts, local_date, qty) values ('heart_rate', now(), now(), current_date, 60)"),
+      pool.query("insert into health_metrics (name, metric_date, local_ts, local_date, qty) values ('blood_glucose', now(), now(), current_date, 60)"),
     ).rejects.toMatchObject({ code: "23514" });
   });
 
-  it("has no column that could hold raw JSON, GPS or a series; biometrics only as 3 workout-level numbers", async () => {
+  it("D6: the database rejects heart rate out of range, min/max outside heart_rate and sleep hours above 24", async () => {
+    const metric = (name: string, qty: number, min: number | null, max: number | null) =>
+      pool.query(
+        `insert into health_metrics (name, metric_date, local_ts, local_date, source, qty, qty_min, qty_max)
+         values ($1, now(), '2001-01-01', '2001-01-01', 'd6-' || gen_random_uuid(), $2, $3, $4)`,
+        [name, qty, min, max],
+      );
+    await expect(metric("heart_rate", 66, 70, 150)).rejects.toMatchObject({ code: "23514" }); // min above avg
+    await expect(metric("heart_rate", 66, 50, 260)).rejects.toMatchObject({ code: "23514" });
+    await expect(metric("resting_heart_rate", 15, null, null)).rejects.toMatchObject({ code: "23514" });
+    await expect(metric("active_energy", 500, 1, 2)).rejects.toMatchObject({ code: "23514" });
+    await metric("heart_rate", 66, 50, 150);
+    await expect(
+      pool.query("insert into health_sleep (local_date, source, total_sleep_h) values ('2001-01-01', 'd6', 25)"),
+    ).rejects.toMatchObject({ code: "23514" });
+    await pool.query("delete from health_metrics where source like 'd6-%'");
+  });
+
+  it("has no column that could hold raw JSON, GPS or a series; workout biometrics only as 3 numbers", async () => {
     const { rows } = await pool.query<{ table_name: string; column_name: string; data_type: string }>(
       "select table_name, column_name, data_type from information_schema.columns where table_schema='public' and table_name like 'health_%'",
     );
@@ -82,7 +102,7 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     const payload = loadFixture() as { data: { metrics: { name: string; data: { qty: number }[] }[] } };
     payload.data.metrics[0]!.data[2]!.qty = 9000; // late sync: more steps for 4. 12.
     const result = await storeHealthPayload(pool, parseHealthPayload(payload));
-    expect(result.metrics).toEqual({ inserted: 0, updated: 1, unchanged: 5 });
+    expect(result.metrics).toEqual({ inserted: 0, updated: 1, unchanged: 7 });
     const after = await pool.query("select qty, first_received_at from health_metrics where name='step_count' and local_date='2026-12-04'");
     expect(after.rows[0].qty).toBe(9000);
     expect(after.rows[0].first_received_at).toEqual(before.rows[0].first_received_at);
@@ -173,7 +193,7 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
       summary: await weekSummary(pool, "2026-12-05"), workouts: list, freshness: await freshness(pool, new Date()),
       rhythm: { done: 2, target: 3, missing: 1, met: false }, syncedAt: new Date().toISOString(), maxAgeHours: 30,
     };
-    expect(pageToText(renderHealthPage(base))).not.toMatch(/kcal|tep/); // default: not on the page / not in the LLM
+    expect(pageToText(renderHealthPage(base))).not.toMatch(/290 kcal|tep ø 121|max 155/); // default: not on the page / not in the LLM
     expect(pageToText(renderHealthPage({ ...base, workoutDetails: true }))).toContain("Traditional Strength Training · 55 min · 290 kcal · tep ø 121 / max 155");
   });
 
@@ -195,7 +215,7 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     const text = pageToText(renderHealthPage({
       summary: week, workouts: [], freshness: f, rhythm: strengthRhythmEvidence(week, 3), syncedAt: new Date().toISOString(), maxAgeHours: 30,
     }));
-    expect(text).toContain("kroky a vzdálenost: ŽÁDNÁ DATA");
+    expect(text).toContain("metriky z hodinek (kroky, spánek, tep…): ŽÁDNÁ DATA");
     expect(text).toContain("Chůze a běh: bez dat (≠ nula)");
     expect(text).not.toContain("0,0 km");
     expect(text).toContain("⚠️");
@@ -305,6 +325,55 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     expect(h(pageValidUntilMs(f(fresh(1), fresh(1)), syncedAt, 30, "2026-12-06"))).toBe(26); // Saturday sync: 26 h still earlier
   });
 
+  it("D6c: weekly means this week vs last week; days without data are not zeros; Watch + iPhone do not add up", async () => {
+    await purgeHealthData(pool);
+    const m = (name: string, units: string, data: Record<string, unknown>[]) => ({ name, units, data });
+    const at = (day: string) => `${day} 00:00:00 +0100`;
+    await storeHealthPayload(pool, parseHealthPayload({
+      data: {
+        metrics: [
+          m("resting_heart_rate", "count/min", [
+            { date: at("2026-11-30"), qty: 60, source: "Apple Watch" }, { date: at("2026-12-02"), qty: 62, source: "Apple Watch" }, // last week
+            { date: at("2026-12-07"), qty: 55, source: "Apple Watch" }, { date: at("2026-12-08"), qty: 57, source: "Apple Watch" },
+          ]),
+          m("apple_exercise_time", "min", [
+            { date: at("2026-12-07"), qty: 30, source: "Apple Watch" }, { date: at("2026-12-07"), qty: 25, source: "iPhone" }, // max, not sum
+            { date: at("2026-12-08"), qty: 50, source: "Apple Watch" },
+          ]),
+          m("blood_oxygen_saturation", "%", [{ date: at("2026-12-08"), qty: 0.97, source: "Apple Watch" }]),
+          m("active_energy", "kJ", [{ date: at("2026-12-08"), qty: 4184, source: "Apple Watch" }]),
+          m("sleep_analysis", "hr", [
+            { date: at("2026-12-01"), totalSleep: 6, source: "Apple Watch" },
+            { date: at("2026-12-07"), totalSleep: 7, deep: 1, rem: 2, source: "Apple Watch" },
+            { date: at("2026-12-07"), totalSleep: 6.5, source: "AutoSleep" }, // longest source per night
+            { date: at("2026-12-08"), totalSleep: 8, deep: 1.5, rem: 1.5, source: "Apple Watch" },
+          ]),
+        ],
+      },
+    }));
+    const body = await bodySummary(pool, "2026-12-09"); // Wednesday: 3 days elapsed, no data on 9. 12.
+    const line = (name: string) => body.lines.find((l) => l.name === name)!;
+    expect(body.daysElapsed).toBe(3);
+    expect(line("resting_heart_rate")).toMatchObject({ thisWeek: 56, thisDays: 2, lastWeek: 61, lastDays: 2 });
+    expect(line("apple_exercise_time")).toMatchObject({ thisWeek: 40, thisDays: 2, lastWeek: null, lastDays: 0 });
+    expect(line("blood_oxygen_saturation")).toMatchObject({ thisWeek: 97, thisDays: 1 });
+    expect(line("active_energy").thisWeek).toBeCloseTo(1000);
+    expect(line("vo2_max")).toMatchObject({ thisWeek: null, thisDays: 0, lastDays: 0 });
+    expect(body.sleep).toMatchObject({ avgHours: 7.5, avgDeep: 1.25, avgRem: 1.75, nights: 2, lastAvgHours: 6, lastNights: 1 });
+
+    const week = await weekSummary(pool, "2026-12-09");
+    const text = pageToText(renderHealthPage({
+      summary: week, workouts: [], freshness: await freshness(pool, new Date()), rhythm: strengthRhythmEvidence(week, 3),
+      syncedAt: new Date().toISOString(), maxAgeHours: 30, body,
+    }));
+    expect(text).toContain("Spánek: ø 7,5 h/noc (noci s daty 2/3) · hluboký ø 1,3 h · REM ø 1,8 h · minulý týden ø 6,0 h/noc (1/7)");
+    expect(text).toContain("Klidový tep: ø 56 bpm (dny s daty 2/3) · minulý týden ø 61 bpm (2/7)");
+    expect(text).toContain("Cvičení (kroužek): ø 40 min/den (dny s daty 2/3)");
+    expect(text).toContain("Kyslík v krvi (SpO₂): ø 97 % (dny s daty 1/3)");
+    expect(text).not.toContain("VO₂ max"); // no data in either week: left out, never "0"
+    expect(text).toContain("ne zdravotní hodnocení ani diagnóza");
+  });
+
   it("purge deletes every row and freshness becomes 'never'", async () => {
     await storeHealthPayload(pool, parseHealthPayload(loadFixture()));
     const withValues = "select count(*)::int n from health_workouts where active_kcal is not null or avg_hr is not null or max_hr is not null";
@@ -312,6 +381,8 @@ describe("storeHealthPayload + summary (real Postgres)", () => {
     const counts = await purgeHealthData(pool);
     expect((await pool.query(withValues)).rows[0].n).toBe(0); // D4a: kcal and heart rate are gone too
     expect(counts.health_metrics).toBeGreaterThan(0);
+    expect(counts.health_sleep).toBeGreaterThan(0);
+    expect((await pool.query("select count(*)::int n from health_sleep")).rows[0].n).toBe(0); // D6e
     expect(counts.health_workouts).toBeGreaterThan(0);
     const left = await pool.query(
       "select (select count(*) from health_metrics)+(select count(*) from health_workouts)+(select count(*) from health_ingest_runs)+(select count(*) from health_sync_runs) n",

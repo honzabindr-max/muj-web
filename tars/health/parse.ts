@@ -4,10 +4,11 @@ import { createHash } from "node:crypto";
  * Parser for the Health Auto Export (HAE) REST API JSON payload: `{ data: { metrics[], workouts[] } }`.
  * Accepts export format v1 and v2. Pure functions, no I/O.
  *
- * Data minimisation (DEC-012 D4): only an allowlist is kept —
- * metrics step_count + walking_running_distance; workouts type, start, end, duration, distance, id and, by the owner's
- * decision of 2026-12-05 (pending GPT re-gate), workout-level active energy (kcal) and average / max heart rate.
- * No raw JSON, no GPS, no heart-rate series, no other metric. Everything else is dropped and only counted.
+ * Data minimisation (DEC-012 D4, extended by owner decision D6 2026-12-07): only an allowlist is kept —
+ * the Health Metrics an Apple Watch measures (ALLOWED_METRICS, daily values; heart rate as daily min / avg / max;
+ * sleep as daily stage totals + start / end in SleepRow); workouts type, start, end, duration, distance, id and
+ * workout-level active energy (kcal) and average / max heart rate (re-gate D4a).
+ * No raw JSON, no GPS, no sample series, no other metric. Everything else is dropped and only counted.
  *
  * Supported HAE setting: Summarize Data on, Time Grouping = Day (one bucket per day at 00:00). The metric key uses
  * the device wall clock, so sub-day buckets on the DST fall-back night (02:00 +0200 and 02:00 +0100) would collapse.
@@ -19,8 +20,75 @@ import { createHash } from "node:crypto";
  *   touches the same row twice.
  */
 
-/** The only metrics that are stored. Anything else in the payload is counted in `ignoredMetrics` and dropped. */
-export const ALLOWED_METRICS = ["step_count", "walking_running_distance"] as const;
+/**
+ * The only metrics stored in health_metrics (DEC-012 D6a: what an Apple Watch measures). Anything else in the payload
+ * is counted in `ignoredMetrics` and dropped. Keep in sync with the check constraint in db/migrations/0002_*.sql.
+ * Not here on purpose: nutrition, glucose, insulin, alcohol, sexual activity, body measurements, AFib burden.
+ */
+export const ALLOWED_METRICS = [
+  // activity
+  "step_count",
+  "walking_running_distance",
+  "active_energy",
+  "basal_energy_burned",
+  "apple_exercise_time",
+  "apple_move_time",
+  "apple_stand_time",
+  "apple_stand_hour",
+  "flights_climbed",
+  "physical_effort",
+  "vo2_max",
+  "cycling_distance",
+  "cycling_cadence",
+  "cycling_power",
+  "cycling_speed",
+  "cycling_functional_threshold_power",
+  "swimming_distance",
+  "swimming_stroke_count",
+  "distance_downhill_snow_sports",
+  "running_power",
+  "running_speed",
+  "underwater_depth",
+  // heart
+  "heart_rate",
+  "resting_heart_rate",
+  "walking_heart_rate_average",
+  "heart_rate_variability",
+  "cardio_recovery",
+  // breathing, oxygen, sleep-related
+  "respiratory_rate",
+  "blood_oxygen_saturation",
+  "breathing_disturbances",
+  "apple_sleeping_wrist_temperature",
+  // mobility
+  "walking_speed",
+  "walking_step_length",
+  "walking_asymmetry_percentage",
+  "walking_double_support_percentage",
+  "six_minute_walking_test_distance",
+  "stair_speed_up",
+  "stair_speed_down",
+  "running_ground_contact_time",
+  "running_stride_length",
+  "running_vertical_oscillation",
+  // environment and lifestyle measured by the watch
+  "environmental_audio_exposure",
+  "headphone_audio_exposure",
+  "time_in_daylight",
+  "underwater_temperature",
+  "handwashing",
+  "number_of_times_fallen",
+  "mindful_minutes",
+] as const;
+
+/** Sleep is stored in its own table (daily stage totals), not in health_metrics. */
+export const SLEEP_METRIC = "sleep_analysis";
+
+/** Heart-rate metrics: plausible range 20–250 bpm, enforced here and in the database. */
+export const HEART_RATE_METRICS: readonly string[] = ["heart_rate", "resting_heart_rate", "walking_heart_rate_average"];
+
+/** Ignored metric names from these categories are never written to a log, not even by name. */
+const SENSITIVE_NAME_RE = /sexual|menstrua|pregnan|ovulation|contracept|lactation|cervical|progesterone|alcohol|insulin|glucose|dietary|inhaler|medication|symptom/;
 
 export type MetricRow = {
   name: string;
@@ -29,7 +97,26 @@ export type MetricRow = {
   local_date: string; // YYYY-MM-DD as written by the device (daily bucket label)
   source: string; // "" when absent (part of the unique key)
   units: string | null;
-  qty: number;
+  qty: number; // daily value; for heart_rate the daily average
+  qty_min: number | null; // heart_rate only: daily minimum
+  qty_max: number | null; // heart_rate only: daily maximum
+};
+
+/** One night summarised by HAE (Summarize Data = on): hours per stage and start / end. */
+export type SleepRow = {
+  local_date: string; // day HAE labels the summary with (wake-up day)
+  source: string;
+  total_sleep_h: number | null;
+  asleep_h: number | null;
+  core_h: number | null;
+  deep_h: number | null;
+  rem_h: number | null;
+  awake_h: number | null;
+  in_bed_h: number | null;
+  sleep_start: string | null; // ISO with offset
+  sleep_end: string | null;
+  in_bed_start: string | null;
+  in_bed_end: string | null;
 };
 
 export type WorkoutRow = {
@@ -53,6 +140,8 @@ export type RejectReason =
   | "metric_item_bad_date"
   | "metric_item_bad_characters"
   | "metric_item_no_qty"
+  | "metric_item_out_of_range"
+  | "metric_sleep_not_summarized"
   | "workout_not_object"
   | "workout_missing_name"
   | "workout_bad_start_or_end"
@@ -61,10 +150,12 @@ export type RejectReason =
 
 export type ParsedPayload = {
   metrics: MetricRow[];
+  sleep: SleepRow[];
   workouts: WorkoutRow[];
   rejected: Partial<Record<RejectReason, number>>;
   duplicatesCollapsed: number;
   ignoredMetrics: number; // data points of metrics outside ALLOWED_METRICS (dropped by design)
+  ignoredNames: string[]; // names of ignored metrics (no values), sensitive categories left out; for spotting HAE name changes
   /**
    * Which data types this batch reports on. HAE runs one automation per data type, so freshness is tracked per type.
    * A type counts as present when its array is in the payload and it is not entirely rejected
@@ -248,11 +339,75 @@ function bump(rejected: ParsedPayload["rejected"], reason: RejectReason): void {
 
 const ALLOWED_METRIC_SET: ReadonlySet<string> = new Set(ALLOWED_METRICS);
 
+/** Largest absolute value accepted for any metric (guards float8 and nonsense). */
+const MAX_ABS_QTY = 1e9;
+
+function ignoredName(name: string): string | null {
+  if (!/^[a-z0-9_]{1,64}$/.test(name) || SENSITIVE_NAME_RE.test(name)) return null;
+  return name;
+}
+
+/** Hours of a sleep stage; HAE sends "hr", minutes and seconds are converted. Outside 0–24 h → null. */
+function sleepHours(value: unknown, units: string | null): number | null {
+  const qty = num(value);
+  if (qty === null) return null;
+  const u = (units ?? "hr").toLowerCase();
+  const hours = u === "hr" || u === "h" ? qty : u === "min" ? qty / 60 : u === "s" ? qty / 3600 : null;
+  return hours === null || hours < 0 || hours > 24 ? null : Math.round(hours * 1000) / 1000;
+}
+
+function parseSleep(items: unknown[], units: string | null, rejected: ParsedPayload["rejected"], byKey: Map<string, SleepRow>): number {
+  let total = 0;
+  for (const item of items) {
+    if (!isObject(item)) {
+      bump(rejected, "metric_item_not_object");
+      continue;
+    }
+    const date = parseHaeDate(item.date);
+    if (!date) {
+      bump(rejected, "metric_item_bad_date");
+      continue;
+    }
+    const source = str(item.source) ?? "";
+    if (hasBadCharacters(source)) {
+      bump(rejected, "metric_item_bad_characters");
+      continue;
+    }
+    const at = (v: unknown) => parseHaeDate(v)?.iso ?? null;
+    const row: SleepRow = {
+      local_date: date.localDate,
+      source,
+      total_sleep_h: sleepHours(item.totalSleep, units),
+      asleep_h: sleepHours(item.asleep, units),
+      core_h: sleepHours(item.core, units),
+      deep_h: sleepHours(item.deep, units),
+      rem_h: sleepHours(item.rem, units),
+      awake_h: sleepHours(item.awake, units),
+      in_bed_h: sleepHours(item.inBed, units),
+      sleep_start: at(item.sleepStart),
+      sleep_end: at(item.sleepEnd),
+      in_bed_start: at(item.inBedStart),
+      in_bed_end: at(item.inBedEnd),
+    };
+    // Segment exports (Summarize Data off: one item per stage with qty + value) are not supported: a segment would
+    // replace the night's total. Only the daily summary carries totalSleep / inBed.
+    if (row.total_sleep_h === null && row.in_bed_h === null) {
+      bump(rejected, "metric_sleep_not_summarized");
+      continue;
+    }
+    total += 1;
+    byKey.set(`${row.local_date}\u0000${source}`, row);
+  }
+  return total;
+}
+
 function parseMetrics(
   input: unknown[],
   rejected: ParsedPayload["rejected"],
-): { rows: MetricRow[]; dup: number; ignored: number } {
+): { rows: MetricRow[]; sleep: SleepRow[]; dup: number; ignored: number; ignoredNames: string[] } {
   const byKey = new Map<string, MetricRow>();
+  const sleepByKey = new Map<string, SleepRow>();
+  const ignoredNames = new Set<string>();
   let total = 0;
   let ignored = 0;
   for (const metric of input) {
@@ -270,17 +425,27 @@ function parseMetrics(
       continue;
     }
     const items: unknown[] = metric.data;
-    if (!ALLOWED_METRIC_SET.has(name)) {
-      ignored += items.length;
+    const units = str(metric.units);
+    if (name === SLEEP_METRIC) {
+      if (hasBadCharacters(units)) {
+        bump(rejected, "metric_item_bad_characters");
+        continue;
+      }
+      total += parseSleep(items, units, rejected, sleepByKey);
       continue;
     }
-    const units = str(metric.units);
+    if (!ALLOWED_METRIC_SET.has(name)) {
+      ignored += items.length;
+      const label = ignoredName(name);
+      if (label && ignoredNames.size < 50) ignoredNames.add(label);
+      continue;
+    }
+    const heartRate = HEART_RATE_METRICS.includes(name);
     for (const item of items) {
       if (!isObject(item)) {
         bump(rejected, "metric_item_not_object");
         continue;
       }
-      // Sleep summaries use "date" (day at 00:00); segment exports use startDate/start.
       const date = parseHaeDate(item.date ?? item.startDate ?? item.start);
       if (!date) {
         bump(rejected, "metric_item_bad_date");
@@ -291,9 +456,24 @@ function parseMetrics(
         bump(rejected, "metric_item_bad_characters");
         continue;
       }
-      const qty = num(item.qty);
+      // heart_rate summaries carry Min / Avg / Max instead of qty.
+      const qty = num(item.qty) ?? (name === "heart_rate" ? num(item.Avg ?? item.avg) : null);
       if (qty === null) {
         bump(rejected, "metric_item_no_qty");
+        continue;
+      }
+      let qtyMin: number | null = null;
+      let qtyMax: number | null = null;
+      if (name === "heart_rate") {
+        qtyMin = num(item.Min ?? item.min);
+        qtyMax = num(item.Max ?? item.max);
+      }
+      const values = [qty, qtyMin ?? qty, qtyMax ?? qty];
+      const outOfRange = heartRate
+        ? values.some((v) => v < 20 || v > 250) || (qtyMin ?? qty) > qty || qty > (qtyMax ?? qty)
+        : Math.abs(qty) > MAX_ABS_QTY;
+      if (outOfRange) {
+        bump(rejected, "metric_item_out_of_range");
         continue;
       }
       total += 1;
@@ -305,11 +485,19 @@ function parseMetrics(
         source,
         units,
         qty,
+        qty_min: qtyMin,
+        qty_max: qtyMax,
       };
       byKey.set(`${name}\u0000${date.localTs}\u0000${source}`, row);
     }
   }
-  return { rows: [...byKey.values()], dup: total - byKey.size, ignored };
+  return {
+    rows: [...byKey.values()],
+    sleep: [...sleepByKey.values()],
+    dup: total - byKey.size - sleepByKey.size,
+    ignored,
+    ignoredNames: [...ignoredNames].sort(),
+  };
 }
 
 const PRAGUE_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague" });
@@ -396,16 +584,18 @@ export function parseHealthPayload(body: unknown): ParsedPayload {
   const w = parseWorkouts(workouts, rejected);
   return {
     metrics: m.rows,
+    sleep: m.sleep,
     workouts: w.rows,
     rejected,
     duplicatesCollapsed: m.dup + w.dup,
     ignoredMetrics: m.ignored,
+    ignoredNames: m.ignoredNames,
     present: {
       // Same validation as the rows: a batch that stored nothing and had any metric rejection (e.g. [null], name "",
       // only bad samples) must not refresh freshness; a valid export with no samples does.
       metrics:
         Array.isArray(body.data.metrics) &&
-        (m.rows.length > 0 || !Object.keys(rejected).some((reason) => reason.startsWith("metric_"))),
+        (m.rows.length > 0 || m.sleep.length > 0 || !Object.keys(rejected).some((reason) => reason.startsWith("metric_"))),
       workouts: Array.isArray(body.data.workouts) && (workouts.length === 0 || w.rows.length > 0),
     },
   };

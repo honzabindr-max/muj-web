@@ -18,7 +18,9 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
-for f in tars-health.cjs 0001_health_tables.sql setup-db.sql grants.sql verify-db.sql tars-health-ingest.service \
+MIGRATIONS=(0*.sql)
+[ -f "${MIGRATIONS[0]}" ] || die "missing migrations (0*.sql) in bundle"
+for f in tars-health.cjs setup-db.sql grants.sql verify-db.sql tars-health-ingest.service \
          tars-health-sync.service tars-health-sync.timer tars-health.caddy set-secret.sh decommission.sh verify-pg-log.sh; do
   [ -f "$f" ] || die "missing $f in bundle"
 done
@@ -78,7 +80,7 @@ fi
 say "== app"
 install -d -m 755 "$APP/app" "$APP/deploy"
 install -m 644 tars-health.cjs "$APP/app/tars-health.cjs"
-for f in 0001_health_tables.sql setup-db.sql grants.sql verify-db.sql; do install -m 644 "$f" "$APP/deploy/$f"; done
+for f in "${MIGRATIONS[@]}" setup-db.sql grants.sql verify-db.sql; do install -m 644 "$f" "$APP/deploy/$f"; done
 for f in set-secret.sh decommission.sh verify-pg-log.sh; do install -m 750 "$f" "$APP/deploy/$f"; done
 install -d -m 700 "$ETC"
 for f in ingest.env sync.env; do [ -f "$ETC/$f" ] || install -m 600 /dev/null "$ETC/$f"; done
@@ -90,8 +92,9 @@ say "workout details on page: $(grep -m1 '^TARS_HEALTH_PAGE_WORKOUT_DETAILS=' "$
 # ---------- database ----------
 say "== database"
 sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f "$APP/deploy/setup-db.sql"
-{ echo "set role tars_health_owner;"; cat "$APP/deploy/0001_health_tables.sql"; cat "$APP/deploy/grants.sql"; } \
-  | sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d tars_health
+# Every migration is idempotent (create/add ... if not exists, drop/add constraint), so all of them run on each install.
+{ echo "set client_min_messages = warning; set role tars_health_owner;"; for f in "${MIGRATIONS[@]}"; do cat "$APP/deploy/$f"; done; cat "$APP/deploy/grants.sql"; } \
+  | sudo -u postgres psql -q -1 -v ON_ERROR_STOP=1 -d tars_health
 # Debian's psql wrapper (pg_wrapper) cannot read the cluster config as a service user ("Invalid data directory"),
 # so the service users call the version's psql binary on the unix socket directly.
 SVC_PSQL="/usr/lib/postgresql/$PG_MAJOR/bin/psql -h /var/run/postgresql"

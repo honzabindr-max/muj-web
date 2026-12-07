@@ -96,9 +96,9 @@ describe("ingest service (node:http + real Postgres)", () => {
   it("stores a valid payload, is idempotent, and logs counts only", async () => {
     const first = await post(payloadWithMarker());
     expect(first.status).toBe(200);
-    expect(await first.json()).toMatchObject({ ok: true, metrics: { inserted: 6 }, workouts: { inserted: 3 }, ignoredMetrics: 3 });
+    expect(await first.json()).toMatchObject({ ok: true, metrics: { inserted: 8 }, sleep: { inserted: 1 }, workouts: { inserted: 3 }, ignoredMetrics: 0 });
     const second = await post(payloadWithMarker());
-    expect(await second.json()).toMatchObject({ metrics: { inserted: 0, unchanged: 6 }, workouts: { inserted: 0, unchanged: 3 } });
+    expect(await second.json()).toMatchObject({ metrics: { inserted: 0, unchanged: 8 }, sleep: { unchanged: 1 }, workouts: { inserted: 0, unchanged: 3 } });
     expect(logged.some((l) => l.includes('"event":"ingest_ok"'))).toBe(true);
     expectNoLeak();
   });
@@ -179,6 +179,18 @@ describe("ingest service (node:http + real Postgres)", () => {
     expect((await post(JSON.stringify({ data: {} }))).status).toBe(429);
   });
 
+  it("D6: logs ignored metric names without values and never a sensitive name", async () => {
+    const res = await post(JSON.stringify({ data: { metrics: [
+      { name: "body_mass", data: [{ date: "2026-12-04 00:00:00 +0100", qty: 81.234 }] },
+      { name: "sexual_activity", data: [{ date: "2026-12-04 00:00:00 +0100", qty: 1 }] },
+    ] } }));
+    expect(await res.json()).toMatchObject({ ignoredMetrics: 2, ignoredNames: ["body_mass"] });
+    const line = logged.find((l) => l.includes("body_mass"))!;
+    expect(line).toContain('"ignored_names":"body_mass"');
+    expect(logged.join("\n")).not.toContain("sexual");
+    expect(logged.join("\n")).not.toContain("81.234");
+  });
+
   it("warns when the automation uses 'Since Last Sync'", async () => {
     const res = await post(JSON.stringify({ data: {} }), TOKEN, { "automation-period": "Since Last Sync" });
     expect((await res.json()).warnings).toHaveLength(1);
@@ -253,7 +265,9 @@ describe("Notion sync", () => {
     const appended = (notion.calls[1]!.body as { children: unknown[] }).children.length;
     expect(notion.blocks()).toEqual(Array.from({ length: appended }, (_, i) => `new-${i + 1}`));
     const text = JSON.stringify(notion.calls[1]!.body);
-    expect(text).toContain("kroky a vzdálenost: čerstvá");
+    expect(text).toContain("metriky z hodinek (kroky, spánek, tep…): čerstvá");
+    expect(text).toContain("Tělo a spánek (týdenní průměry)");
+    expect(text).toContain("ne zdravotní hodnocení ani diagnóza");
     expect(text).toContain("tréninky: čerstvá");
     expect(text).toContain("Posilovna podle Apple Health");
     expect(text).toContain("Období:");
@@ -403,7 +417,7 @@ describe("Notion sync", () => {
     };
     for (const off of [await run(), await run(false)]) {
       expect(off.page).toContain("Traditional Strength Training · 60 min"); // the workout itself is on the page
-      expect(off.page).not.toMatch(/kcal|tep ø/);
+      expect(off.page).not.toMatch(/\d kcal(?!\/den)|tep ø \d+ \/ max/); // workout-level values; weekly means are D6c
       for (const v of D4A_VALUES) {
         expect(off.page).not.toMatch(v);
         expect(off.logs).not.toMatch(v);
