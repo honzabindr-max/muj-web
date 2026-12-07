@@ -24,7 +24,7 @@ Znění sekcí v0.33 jsem tady necitoval; vkládá se jako doplněk k uvedeným 
 
 ## 2. Nedělní debrief — krok „Detektor zanedbávání“
 
-> Před vyhodnocením rytmu 🏋️ Tělo přečti stránku „🩺 Zdraví — Apple Health“ (synchronizuje se v neděli 18:30).
+> Před vyhodnocením rytmu 🏋️ Tělo přečti stránku „🩺 Zdraví — Apple Health“ (synchronizuje se každou hodinu v :05, naposledy před debriefem v 18:05).
 > - Tréninky čerstvé a stránka v platnosti („Stránka platí do …“ je v budoucnu): pro každý den z „Posilovna podle Apple Health … dny“, který ještě není v Mapě života započtený,
 >   polož samostatný ❓ návrh (viz §19.x bod 1). Počítej s ním až po potvrzení.
 > - Jinak: napiš jednu větu „Apple Health data nejsou čerstvá (poslední import …), rytmus Tělo hodnotím

@@ -1,11 +1,10 @@
 [Unit]
-Description=TARS Health sync before Ranní brief (po–pá 7:18) and Nedělní debrief (ne 18:44)
+Description=TARS Health sync every hour (07:05 run lands before Ranní brief 7:18, 18:05 before Nedělní debrief 18:44)
 
 [Timer]
-# Daily before the morning brief (weekend included, so the page never ages more than a day).
-OnCalendar=*-*-* 07:05:00 Europe/Prague
-# Before the Sunday debrief.
-OnCalendar=Sun *-*-* 18:30:00 Europe/Prague
+# Every hour at :05 Prague time. HAE pushes metrics and workouts about once an hour, so the page is never more
+# than about an hour behind the database.
+OnCalendar=*-*-* *:05:00 Europe/Prague
 Persistent=true
 RandomizedDelaySec=60
 
