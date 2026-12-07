@@ -208,7 +208,7 @@ function bodyBlocks(b: BodySummary, trusted: boolean): PageBlock[] {
     const before = line.lastWeek === null ? "" : ` · minulý týden ø ${cs(line.lastWeek, line.digits)} ${line.unit} (${line.lastDays}/7)`;
     blocks.push({ type: "bullet", text: `${line.label}: ${now}${before}${suffix}` });
   }
-  if (blocks.length === 2) blocks.push({ type: "bullet", text: "Zatím žádná data z hodinek kromě kroků a vzdálenosti (≠ nula)." });
+  if (blocks.length === 2) blocks.push({ type: "bullet", text: "Zatím žádná data spánku ani dalších metrik z hodinek (≠ nula)." });
   return blocks;
 }
 
