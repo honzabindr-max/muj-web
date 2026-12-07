@@ -42,6 +42,14 @@ purge, CLI), `deploy/` (everything for hz). Tests: `npx vitest run tars/health` 
 All commands run on the owner's Mac from the repo root. None prints a secret.
 
 **GO 5 — DB, roles, OS users, service on hz (no public endpoint yet: the Caddy site comes in GO 8).**
+pg_hba on hz needs a peer rule per service role above `local all all scram-sha-256` (added 2026-12-07, backup
+`pg_hba.conf.bak-tars-health-*`):
+
+```
+local   tars_health     tars_health_ingest                      peer
+local   tars_health     tars_health_sync                        peer
+```
+
 Preflight only (changes nothing):
 
 ```bash
@@ -74,7 +82,15 @@ ssh hz 'sudo grep -rlE "pg_dump|pg_basebackup|pgbackrest|restic|borg" /etc/cron*
 
 **GO 6 — Notion page + integration.** Owner creates an internal integration "TARS Health" (capabilities: read + update +
 insert content; no user info), creates the page "🩺 Zdraví — Apple Health" under 🛰 TARS and shares only that page with
-the integration. Then (interactive, nothing is echoed):
+the integration. Copy the token in Notion on the Mac (desktop app or Chrome), never in an agent-driven browser pane:
+there the Copy button cannot reach the clipboard and Notion shows the token as plain text instead (2026-12-07: token
+landed in an agent transcript and had to be rotated). From the clipboard, nothing echoed:
+
+```bash
+pbpaste | ssh hz sudo /opt/tars-health/deploy/set-secret.sh TARS_HEALTH_NOTION_TOKEN; printf '' | pbcopy
+```
+
+Or interactive (nothing is echoed):
 
 ```bash
 ssh -t hz sudo /opt/tars-health/deploy/set-secret.sh TARS_HEALTH_NOTION_TOKEN

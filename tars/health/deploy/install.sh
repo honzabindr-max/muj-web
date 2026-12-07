@@ -37,9 +37,13 @@ systemctl is-active --quiet caddy || die "caddy not active"
 PG_MAJOR="$(sudo -u postgres psql -Atc 'show server_version_num' | cut -c1-2)"
 [ "$PG_MAJOR" -ge 15 ] || die "Postgres >= 15 required (log_parameter_max_length_on_error)"
 # Peer auth on the local socket is how the service roles log in (no passwords anywhere).
-PEER="$(sudo -u postgres psql -Atc "select count(*) from pg_hba_file_rules where type='local' and auth_method='peer' and ('all' = any(database) or 'tars_health' = any(database)) and 'all' = any(user_name)")"
-FIRST_LOCAL="$(sudo -u postgres psql -Atc "select auth_method from pg_hba_file_rules where type='local' and not ('replication' = any(database)) order by line_number limit 1")"
-[ "$PEER" -ge 1 ] && [ "$FIRST_LOCAL" = peer ] || die "pg_hba has no leading 'local all all peer' rule; service roles could not log in without a password"
+# For each service role the first local pg_hba rule that matches it must be peer, e.g. (before 'local all all scram'):
+#   local   tars_health     tars_health_ingest                      peer
+#   local   tars_health     tars_health_sync                        peer
+for role in tars_health_ingest tars_health_sync; do
+  first="$(sudo -u postgres psql -Atc "select auth_method from pg_hba_file_rules where type='local' and ('all' = any(database) or 'tars_health' = any(database)) and ('all' = any(user_name) or '$role' = any(user_name)) order by line_number limit 1")"
+  [ "$first" = peer ] || die "pg_hba: first local rule for $role is '${first:-none}', not peer; add 'local tars_health $role peer' above 'local all all'"
+done
 grep -q '^import /etc/caddy/sites/\*.caddy' /etc/caddy/Caddyfile || die "Caddyfile does not import /etc/caddy/sites/*.caddy"
 ss -ltn '( sport = :8787 )' | grep -q 8787 && ! systemctl is-active --quiet tars-health-ingest && die "port 8787 already used by something else"
 say "preflight ok (arch=$NODE_ARCH, pg=$PG_MAJOR, peer auth ok, caddy import ok)"
@@ -88,8 +92,11 @@ say "== database"
 sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f "$APP/deploy/setup-db.sql"
 { echo "set role tars_health_owner;"; cat "$APP/deploy/0001_health_tables.sql"; cat "$APP/deploy/grants.sql"; } \
   | sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d tars_health
+# Debian's psql wrapper (pg_wrapper) cannot read the cluster config as a service user ("Invalid data directory"),
+# so the service users call the version's psql binary on the unix socket directly.
+SVC_PSQL="/usr/lib/postgresql/$PG_MAJOR/bin/psql -h /var/run/postgresql"
 for u in tars_health_ingest tars_health_sync; do
-  got="$(sudo -u "$u" psql -Atc 'show log_parameter_max_length' -d tars_health)"
+  got="$(sudo -u "$u" $SVC_PSQL -Atc 'show log_parameter_max_length' -d tars_health)"
   [ "$got" = 0 ] || die "$u: log_parameter_max_length is $got, expected 0"
 done
 say "db ok (roles log in over peer, parameter logging off)"
@@ -110,19 +117,32 @@ if [ "${1:-}" = "--site" ]; then
   had_site=0
   [ -f "$CADDY_SITE" ] && { cp -p "$CADDY_SITE" "$CADDY_SITE.bak"; had_site=1; }
   install -m 644 tars-health.caddy "$CADDY_SITE"
-  if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+  # The Caddyfile may use {$VARS} from the caddy unit's EnvironmentFile(s); load them (in a subshell, nothing
+  # printed) so validate/reload adapt the config exactly like the service does.
+  caddy_cmd() (
+    for f in $(systemctl show caddy -p EnvironmentFiles --value | grep -oE '/[^ ]+'); do
+      [ -r "$f" ] && { set -a; . "$f"; set +a; }
+    done
+    caddy "$@" --config /etc/caddy/Caddyfile --adapter caddyfile
+  )
+  if ! caddy_cmd validate >/dev/null 2>&1; then
     if [ "$had_site" = 1 ]; then mv "$CADDY_SITE.bak" "$CADDY_SITE"; else rm -f "$CADDY_SITE"; fi
     die "caddy validate failed, previous site file restored"
   fi
   rm -f "$CADDY_SITE.bak"
   # --force: a config Caddy already loaded would otherwise be skipped, and a backed-off ACME attempt would not retry.
-  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force >/dev/null 2>&1 || systemctl reload caddy
+  caddy_cmd reload --force >/dev/null 2>&1 || systemctl reload caddy
 else
   say "== caddy: site not installed (run with --site at GO 8)"
 fi
 
 say "== local smoke (no token, expect 401 or 503)"
-code="$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-connrefused --retry-delay 1 -X POST http://127.0.0.1:8787/ingest -d '{}' || true)"
+code=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do # the service needs a moment after (re)start
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/ingest -d '{}' || true)"
+  { [ "$code" = 401 ] || [ "$code" = 503 ]; } && break
+  sleep 1
+done
 say "POST /ingest without token -> $code"
 [ "$code" = 401 ] || [ "$code" = 503 ] || die "unexpected status $code"
 
