@@ -42,6 +42,14 @@ purge, CLI), `deploy/` (everything for hz). Tests: `npx vitest run tars/health` 
 All commands run on the owner's Mac from the repo root. None prints a secret.
 
 **GO 5 — DB, roles, OS users, service on hz (no public endpoint yet: the Caddy site comes in GO 8).**
+pg_hba on hz needs a peer rule per service role above `local all all scram-sha-256` (added 2026-12-07, backup
+`pg_hba.conf.bak-tars-health-*`):
+
+```
+local   tars_health     tars_health_ingest                      peer
+local   tars_health     tars_health_sync                        peer
+```
+
 Preflight only (changes nothing):
 
 ```bash

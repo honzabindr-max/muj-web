@@ -9,7 +9,9 @@ m1="TARSPROBE-ingest-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 m2="TARSPROBE-control-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 # The client always gets the ERROR (even when the server does not log it): require it, so a probe that never ran
 # (peer auth failed, role or table missing) cannot pass as "nothing logged".
-out1="$(sudo -u tars_health_ingest psql -d tars_health -qc \
+# Debian's pg_wrapper fails for service users ("Invalid data directory"): use the version's psql on the socket.
+pg_major="$(sudo -u postgres psql -Atc 'show server_version_num' | cut -c1-2)"
+out1="$(sudo -u tars_health_ingest "/usr/lib/postgresql/$pg_major/bin/psql" -h /var/run/postgresql -d tars_health -qc \
   "insert into health_workouts (id, workout_type, start_at, end_at, prague_date, duration_s) values ('$m1', 'probe', now(), now() - interval '1 hour', current_date, 1)" \
   2>&1 >/dev/null || true)"
 grep -q 'health_workouts_time_order' <<<"$out1" || { echo "ingest probe did not reach the check constraint" >&2; exit 1; }
