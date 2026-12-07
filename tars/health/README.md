@@ -16,7 +16,7 @@ hz: tars-health-ingest.service  127.0.0.1:8787  (node, user tars_health_ingest)
    ▼
 hz: Postgres DB tars_health  (peer auth over the local socket, no passwords; parameter logging off)
    ▲
-hz: tars-health-sync.timer  daily 07:05 + Sun 18:30 Europe/Prague  (user tars_health_sync)
+hz: tars-health-sync.timer  every hour at :05 Europe/Prague  (user tars_health_sync)
    │  one-way, aggregate only
    ▼
 Notion page "🩺 Zdraví — Apple Health" (integration shared with this page only)

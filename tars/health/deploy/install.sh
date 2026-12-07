@@ -113,6 +113,11 @@ systemctl restart tars-health-ingest.service
 sleep 2
 systemctl is-active --quiet tars-health-ingest || die "ingest service failed to start (journalctl -u tars-health-ingest -n 30)"
 # The sync timer is enabled only after the Notion secret is set (GO step 6): set-secret.sh does it.
+# If it is already enabled, restart it so a changed schedule (OnCalendar) takes effect now.
+if systemctl is-enabled --quiet tars-health-sync.timer; then
+  systemctl restart tars-health-sync.timer
+  say "sync timer restarted, next run: $(systemctl show tars-health-sync.timer -p NextElapseUSecRealtime --value)"
+fi
 
 # ---------- Caddy (GO 8 only) ----------
 if [ "${1:-}" = "--site" ]; then
