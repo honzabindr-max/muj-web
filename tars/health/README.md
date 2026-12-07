@@ -82,7 +82,15 @@ ssh hz 'sudo grep -rlE "pg_dump|pg_basebackup|pgbackrest|restic|borg" /etc/cron*
 
 **GO 6 — Notion page + integration.** Owner creates an internal integration "TARS Health" (capabilities: read + update +
 insert content; no user info), creates the page "🩺 Zdraví — Apple Health" under 🛰 TARS and shares only that page with
-the integration. Then (interactive, nothing is echoed):
+the integration. Copy the token in Notion on the Mac (desktop app or Chrome), never in an agent-driven browser pane:
+there the Copy button cannot reach the clipboard and Notion shows the token as plain text instead (2026-12-07: token
+landed in an agent transcript and had to be rotated). From the clipboard, nothing echoed:
+
+```bash
+pbpaste | ssh hz sudo /opt/tars-health/deploy/set-secret.sh TARS_HEALTH_NOTION_TOKEN; printf '' | pbcopy
+```
+
+Or interactive (nothing is echoed):
 
 ```bash
 ssh -t hz sudo /opt/tars-health/deploy/set-secret.sh TARS_HEALTH_NOTION_TOKEN

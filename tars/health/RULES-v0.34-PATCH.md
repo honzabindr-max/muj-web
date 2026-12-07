@@ -1,6 +1,6 @@
 # PATCH pro Opus: Planning OS v0.33 → v0.34 (TARS Health, DEC-012)
 
-Stav: NÁVRH. Zapisuje Opus do Notion pravidel až po GO vlastníka (krok 10 v DEC-012). Code Notion nezapisuje.
+Stav: ZAPSÁNO 2026-12-07 jako doplněk v0.33.1 (§19 bod 8 živých pravidel; v0.34 router dosud neaplikovaný). Zapsal Claude Code na výslovné GO 10 vlastníka. Oddíl 6 je na stránce „TARS — stav a architektura v1“.
 Znění sekcí v0.33 jsem tady necitoval; vkládá se jako doplněk k uvedeným místům, nic stávajícího se nemaže.
 
 ## 1. §19 (Mapa života, rytmy) — nový bod „Zdroj důkazu: Apple Health“

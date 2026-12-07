@@ -117,13 +117,21 @@ if [ "${1:-}" = "--site" ]; then
   had_site=0
   [ -f "$CADDY_SITE" ] && { cp -p "$CADDY_SITE" "$CADDY_SITE.bak"; had_site=1; }
   install -m 644 tars-health.caddy "$CADDY_SITE"
-  if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+  # The Caddyfile may use {$VARS} from the caddy unit's EnvironmentFile(s); load them (in a subshell, nothing
+  # printed) so validate/reload adapt the config exactly like the service does.
+  caddy_cmd() (
+    for f in $(systemctl show caddy -p EnvironmentFiles --value | grep -oE '/[^ ]+'); do
+      [ -r "$f" ] && { set -a; . "$f"; set +a; }
+    done
+    caddy "$@" --config /etc/caddy/Caddyfile --adapter caddyfile
+  )
+  if ! caddy_cmd validate >/dev/null 2>&1; then
     if [ "$had_site" = 1 ]; then mv "$CADDY_SITE.bak" "$CADDY_SITE"; else rm -f "$CADDY_SITE"; fi
     die "caddy validate failed, previous site file restored"
   fi
   rm -f "$CADDY_SITE.bak"
   # --force: a config Caddy already loaded would otherwise be skipped, and a backed-off ACME attempt would not retry.
-  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force >/dev/null 2>&1 || systemctl reload caddy
+  caddy_cmd reload --force >/dev/null 2>&1 || systemctl reload caddy
 else
   say "== caddy: site not installed (run with --site at GO 8)"
 fi
