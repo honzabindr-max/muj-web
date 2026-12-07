@@ -18,8 +18,16 @@ import { toKcal, toMetres } from "./parse";
  * Prague time; documented limitation when travelling).
  */
 
-/** HealthKit workout names that count as "posilovna". */
-export const STRENGTH_WORKOUT_TYPES: readonly string[] = ["Traditional Strength Training", "Functional Strength Training"];
+/**
+ * Workouts that count as "posilovna". HAE writes the workout name in the app language: English HealthKit names
+ * ("Traditional Strength Training", "Functional Strength Training") or Czech ones ("Funkční posilování",
+ * "Tradiční posilování", "… silový trénink"). Matched by word, case-insensitive.
+ */
+export const STRENGTH_WORKOUT_RE = /strength training|posilování|silový trénink/i;
+
+export function isStrengthWorkout(type: string): boolean {
+  return STRENGTH_WORKOUT_RE.test(type);
+}
 
 /** A successful import older than this makes the page say "data zastaralá". */
 export const DEFAULT_MAX_AGE_HOURS = 30;
@@ -189,7 +197,7 @@ export async function weekSummary(pool: Db, today: string): Promise<WeekSummary>
     t.kcal += w.active_kcal ?? 0;
     byType.set(w.workout_type, t);
   }
-  const strengthDays = [...new Set(kept.filter((w) => STRENGTH_WORKOUT_TYPES.includes(w.workout_type)).map((w) => w.prague_date))].sort();
+  const strengthDays = [...new Set(kept.filter((w) => isStrengthWorkout(w.workout_type)).map((w) => w.prague_date))].sort();
 
   return {
     weekStart: monday,
