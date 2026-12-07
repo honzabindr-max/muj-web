@@ -1,0 +1,28 @@
+# TARS Health ingest (DEC-012 D1 = B). Imported from /etc/caddy/Caddyfile via /etc/caddy/sites/*.caddy.
+# Only POST /ingest is proxied; everything else is 404. Bodies over 4 MB are refused by Caddy itself.
+# Deliberately NO `log` directive: this host carries health data, so no access log is written
+# (no URL, no headers, no client IP). The service logs counts only.
+tars-health.good-inventions.work {
+	request_body {
+		max_size 4MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex, nofollow"
+		Cache-Control "no-store"
+		-Server
+	}
+
+	@ingest {
+		method POST
+		path /ingest
+	}
+	handle @ingest {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# TARS Health — install / upgrade on hz (DEC-012 D1 = B). Run as root from the unpacked bundle directory:
+#   sudo bash install.sh            preflight + install everything except the public Caddy site and the sync timer
+#   sudo bash install.sh --site     the same + install the Caddy site (GO 8, only after the DNS record exists:
+#                                   before that Caddy's ACME attempts fail and back off for hours)
+#   sudo bash install.sh --check    preflight only, changes nothing
+# Idempotent. Never prints secrets. Changes: OS users, /opt/tars-health, /etc/tars-health, Postgres DB tars_health
+# + roles, systemd units, one Caddy site file. Does NOT touch other databases, other Caddy sites, Watcher, Vercel.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+NODE_VERSION="24.16.0"
+APP=/opt/tars-health
+ETC=/etc/tars-health
+CADDY_SITE=/etc/caddy/sites/tars-health.caddy
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'STOP: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run as root (sudo)"
+for f in tars-health.cjs 0001_health_tables.sql setup-db.sql grants.sql verify-db.sql tars-health-ingest.service \
+         tars-health-sync.service tars-health-sync.timer tars-health.caddy set-secret.sh decommission.sh verify-pg-log.sh; do
+  [ -f "$f" ] || die "missing $f in bundle"
+done
+
+# ---------- preflight (read-only) ----------
+say "== preflight"
+case "$(uname -m)" in
+  x86_64) NODE_ARCH=x64 ;;
+  aarch64) NODE_ARCH=arm64 ;;
+  *) die "unsupported arch $(uname -m)" ;;
+esac
+command -v psql >/dev/null || die "psql missing"
+command -v caddy >/dev/null || die "caddy missing"
+systemctl is-active --quiet postgresql || die "postgresql not active"
+systemctl is-active --quiet caddy || die "caddy not active"
+PG_MAJOR="$(sudo -u postgres psql -Atc 'show server_version_num' | cut -c1-2)"
+[ "$PG_MAJOR" -ge 15 ] || die "Postgres >= 15 required (log_parameter_max_length_on_error)"
+# Peer auth on the local socket is how the service roles log in (no passwords anywhere).
+PEER="$(sudo -u postgres psql -Atc "select count(*) from pg_hba_file_rules where type='local' and auth_method='peer' and ('all' = any(database) or 'tars_health' = any(database)) and 'all' = any(user_name)")"
+FIRST_LOCAL="$(sudo -u postgres psql -Atc "select auth_method from pg_hba_file_rules where type='local' and not ('replication' = any(database)) order by line_number limit 1")"
+[ "$PEER" -ge 1 ] && [ "$FIRST_LOCAL" = peer ] || die "pg_hba has no leading 'local all all peer' rule; service roles could not log in without a password"
+grep -q '^import /etc/caddy/sites/\*.caddy' /etc/caddy/Caddyfile || die "Caddyfile does not import /etc/caddy/sites/*.caddy"
+ss -ltn '( sport = :8787 )' | grep -q 8787 && ! systemctl is-active --quiet tars-health-ingest && die "port 8787 already used by something else"
+say "preflight ok (arch=$NODE_ARCH, pg=$PG_MAJOR, peer auth ok, caddy import ok)"
+[ "${1:-}" = "--check" ] && exit 0
+
+# ---------- OS users ----------
+say "== OS users"
+for u in tars_health_ingest tars_health_sync; do
+  id -u "$u" >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$u"
+done
+
+# ---------- Node runtime (official tarball, SHA-256 verified) ----------
+say "== node $NODE_VERSION"
+if [ "$("$APP/node/bin/node" -v 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  base="https://nodejs.org/dist/v$NODE_VERSION"
+  tarball="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/$tarball" "$base/$tarball"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/SHASUMS256.txt" "$base/SHASUMS256.txt"
+  (cd "$tmp" && grep " $tarball\$" SHASUMS256.txt | sha256sum -c --quiet -) || die "node tarball checksum mismatch"
+  install -d -m 755 "$APP"
+  rm -rf "$APP/node.new"
+  install -d -m 755 "$APP/node.new"
+  tar -xJf "$tmp/$tarball" -C "$APP/node.new" --strip-components=1 --no-same-owner
+  rm -rf "$APP/node.old"; [ -d "$APP/node" ] && mv "$APP/node" "$APP/node.old"
+  mv "$APP/node.new" "$APP/node"; rm -rf "$APP/node.old"
+fi
+"$APP/node/bin/node" -v
+
+# ---------- app files ----------
+say "== app"
+install -d -m 755 "$APP/app" "$APP/deploy"
+install -m 644 tars-health.cjs "$APP/app/tars-health.cjs"
+for f in 0001_health_tables.sql setup-db.sql grants.sql verify-db.sql; do install -m 644 "$f" "$APP/deploy/$f"; done
+for f in set-secret.sh decommission.sh verify-pg-log.sh; do install -m 750 "$f" "$APP/deploy/$f"; done
+install -d -m 700 "$ETC"
+for f in ingest.env sync.env; do [ -f "$ETC/$f" ] || install -m 600 /dev/null "$ETC/$f"; done
+chown root:root "$ETC" "$ETC"/*.env; chmod 600 "$ETC"/*.env
+# DEC-012 D4a: kcal and heart rate stay off the Notion page (and out of the LLM) unless a separate re-gate says otherwise.
+grep -q '^TARS_HEALTH_PAGE_WORKOUT_DETAILS=' "$ETC/sync.env" || echo 'TARS_HEALTH_PAGE_WORKOUT_DETAILS=0' >> "$ETC/sync.env"
+say "workout details on page: $(grep -m1 '^TARS_HEALTH_PAGE_WORKOUT_DETAILS=' "$ETC/sync.env" | cut -d= -f2) (expect 0)"
+
+# ---------- database ----------
+say "== database"
+sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d postgres -f "$APP/deploy/setup-db.sql"
+{ echo "set role tars_health_owner;"; cat "$APP/deploy/0001_health_tables.sql"; cat "$APP/deploy/grants.sql"; } \
+  | sudo -u postgres psql -q -v ON_ERROR_STOP=1 -d tars_health
+for u in tars_health_ingest tars_health_sync; do
+  got="$(sudo -u "$u" psql -Atc 'show log_parameter_max_length' -d tars_health)"
+  [ "$got" = 0 ] || die "$u: log_parameter_max_length is $got, expected 0"
+done
+say "db ok (roles log in over peer, parameter logging off)"
+
+# ---------- systemd ----------
+say "== systemd"
+install -m 644 tars-health-ingest.service tars-health-sync.service tars-health-sync.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable tars-health-ingest.service >/dev/null
+systemctl restart tars-health-ingest.service
+sleep 2
+systemctl is-active --quiet tars-health-ingest || die "ingest service failed to start (journalctl -u tars-health-ingest -n 30)"
+# The sync timer is enabled only after the Notion secret is set (GO step 6): set-secret.sh does it.
+
+# ---------- Caddy (GO 8 only) ----------
+if [ "${1:-}" = "--site" ]; then
+  say "== caddy"
+  had_site=0
+  [ -f "$CADDY_SITE" ] && { cp -p "$CADDY_SITE" "$CADDY_SITE.bak"; had_site=1; }
+  install -m 644 tars-health.caddy "$CADDY_SITE"
+  if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+    if [ "$had_site" = 1 ]; then mv "$CADDY_SITE.bak" "$CADDY_SITE"; else rm -f "$CADDY_SITE"; fi
+    die "caddy validate failed, previous site file restored"
+  fi
+  rm -f "$CADDY_SITE.bak"
+  # --force: a config Caddy already loaded would otherwise be skipped, and a backed-off ACME attempt would not retry.
+  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --force >/dev/null 2>&1 || systemctl reload caddy
+else
+  say "== caddy: site not installed (run with --site at GO 8)"
+fi
+
+say "== local smoke (no token, expect 401 or 503)"
+code="$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-connrefused --retry-delay 1 -X POST http://127.0.0.1:8787/ingest -d '{}' || true)"
+say "POST /ingest without token -> $code"
+[ "$code" = 401 ] || [ "$code" = 503 ] || die "unexpected status $code"
+
+say "INSTALL OK. Keys set in env files (names only):"
+for f in ingest.env sync.env; do printf '  %s: ' "$f"; { grep -oE '^[A-Z0-9_]+=' "$ETC/$f" || true; } | tr -d '=' | tr '\n' ' '; echo; done

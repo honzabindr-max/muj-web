@@ -1,0 +1,183 @@
+{
+  "data": {
+    "metrics": [
+      {
+        "name": "step_count",
+        "units": "count",
+        "data": [
+          {
+            "date": "2026-11-30 00:00:00 +0100",
+            "qty": 7012,
+            "source": "iPhone|Apple Watch"
+          },
+          {
+            "date": "2026-12-01 00:00:00 +0100",
+            "qty": 10450,
+            "source": "iPhone|Apple Watch"
+          },
+          {
+            "date": "2026-12-04 00:00:00 +0100",
+            "qty": 8423,
+            "source": "iPhone|Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "walking_running_distance",
+        "units": "km",
+        "data": [
+          {
+            "date": "2026-11-30 00:00:00 +0100",
+            "qty": 5.2,
+            "source": "iPhone|Apple Watch"
+          },
+          {
+            "date": "2026-12-01 00:00:00 +0100",
+            "qty": 7.8,
+            "source": "iPhone|Apple Watch"
+          },
+          {
+            "date": "2026-12-04 00:00:00 +0100",
+            "qty": 6.12,
+            "source": "iPhone|Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "heart_rate",
+        "units": "count/min",
+        "data": [
+          {
+            "date": "2026-12-04 00:00:00 +0100",
+            "Min": 52,
+            "Avg": 71,
+            "Max": 148,
+            "source": "Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "active_energy",
+        "units": "kcal",
+        "data": [
+          {
+            "date": "2026-12-04 00:00:00 +0100",
+            "qty": 612.4,
+            "source": "Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "sleep_analysis",
+        "units": "hr",
+        "data": [
+          {
+            "date": "2026-12-04 00:00:00 +0100",
+            "totalSleep": 6.9,
+            "asleep": 0,
+            "core": 3.9,
+            "deep": 1.1,
+            "rem": 1.9,
+            "sleepStart": "2026-12-03 23:20:00 +0100",
+            "sleepEnd": "2026-12-04 06:40:00 +0100",
+            "source": "Apple Watch"
+          }
+        ]
+      }
+    ],
+    "workouts": [
+      {
+        "id": "8F3C2A10-5B7E-4C1D-9A55-0E2B7D1C4A01",
+        "name": "Traditional Strength Training",
+        "start": "2026-12-01 16:00:00 +0100",
+        "end": "2026-12-01 17:00:00 +0100",
+        "duration": 3600,
+        "location": "Indoor",
+        "isIndoor": true,
+        "activeEnergyBurned": {
+          "qty": 310.5,
+          "units": "kcal"
+        },
+        "avgHeartRate": {
+          "qty": 118,
+          "units": "count/min"
+        },
+        "maxHeartRate": {
+          "qty": 152,
+          "units": "count/min"
+        },
+        "source": {
+          "name": "Apple Watch",
+          "identifier": "com.apple.health.example"
+        }
+      },
+      {
+        "id": "4B2E9C55-0A1D-4E77-8C3B-5D6F7A8B9C03",
+        "name": "Traditional Strength Training",
+        "start": "2026-12-04 15:30:00 +0100",
+        "end": "2026-12-04 16:25:00 +0100",
+        "duration": 3300,
+        "activeEnergyBurned": {
+          "qty": 290,
+          "units": "kcal"
+        },
+        "heartRate": {
+          "min": {
+            "qty": 84,
+            "units": "count/min"
+          },
+          "avg": {
+            "qty": 121,
+            "units": "count/min"
+          },
+          "max": {
+            "qty": 155,
+            "units": "count/min"
+          }
+        },
+        "source": {
+          "name": "Apple Watch",
+          "identifier": "com.apple.health.example"
+        }
+      },
+      {
+        "id": "1D9E6B77-2C34-4F8A-B1E0-7A6C5D3F9B02",
+        "name": "Outdoor Walk",
+        "start": "2026-12-04 07:30:00 +0100",
+        "end": "2026-12-04 08:10:00 +0100",
+        "duration": 2400,
+        "location": "Outdoor",
+        "isIndoor": false,
+        "distance": {
+          "qty": 3.1,
+          "units": "km"
+        },
+        "activeEnergyBurned": {
+          "qty": 160.0,
+          "units": "kcal"
+        },
+        "avgHeartRate": {
+          "qty": 102,
+          "units": "count/min"
+        },
+        "maxHeartRate": {
+          "qty": 121,
+          "units": "count/min"
+        },
+        "route": [
+          {
+            "latitude": 50.0,
+            "longitude": 14.0,
+            "altitude": 200.0,
+            "timestamp": "2026-12-04 07:30:00 +0100",
+            "speed": 1.4
+          }
+        ],
+        "source": {
+          "name": "Apple Watch",
+          "identifier": "com.apple.health.example"
+        }
+      }
+    ]
+  }
+}

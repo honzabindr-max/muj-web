@@ -11,6 +11,15 @@ Nová session: přečti tenhle soubor + [DECISIONS.md](./DECISIONS.md). Historii
 - Běžící služby H2 Buddy (Vercel API routy `app/api/h2/*`, Neon h2-runtime/h2-control, Telegram webhook, cron-job.org budík) se zastavují jen po GO vlastníka. Seznam: Notion „TARS — stav a architektura v1“.
 - Text níže je historický snapshot ke dni zmrazení.
 
+## TARS Health — Apple Health ingest (2026-12-05): ADJUST, lokálně připraveno
+
+- Zadání: Apple Health (Health Auto Export, REST, JSON) jako zdroj pro oblast 🏋️ Tělo / Zdraví v TARS.
+- **Stav: ROZDĚLANÉ.** GPT brána [DEC-012](./DECISIONS.md#dec-012) = ADJUST: D1 samostatná služba na `hz` + DB `tars_health`, D2 jedna Notion stránka se syncem z `hz`, D3 jen ❓ návrh přes Plánovač, D4 allowlist bez raw JSON, D5 token jen přes Klíčenku. Produkce neschválena.
+- Hotovo lokálně, **necommitnuto**, větev `feat/tars-health-ingest` (worktree `muj-web-tars-health`): `tars/health/` (parser s allowlistem, migrace, upsert, souhrn po–ne Europe/Prague, čerstvost, Notion sync, služba, CLI), deploy kit `tars/health/deploy/`, runbook `tars/health/README.md`, PATCH pravidel `tars/health/RULES-v0.34-PATCH.md`. Vercel route odebraná. Testy 52/52 proti lokálnímu Postgresu 17, lokální dry run setup SQL, důkaz že Postgres pod rolemi služby neloguje hodnoty, smoke test bundlu, nezávislé review (1 blocker + 6 important + 7 nitů, vše opraveno).
+- Vlastník 2026-12-05 chce i kcal a tep tréninku. Re-gate D4a (GPT 2026-12-06) = **GO, volba A**: ukládat do DB ano, na Notion stránku a do LLM ne (`TARS_HEALTH_PAGE_WORKOUT_DETAILS=0`), varianta B až po 7denním pilotu. Podmínky D4a lokálně splněné (validace avg ≤ max, DB constrainty, explicitní 0 v `install.sh`, testy izolace a purge), testy 52/52. Další krok: GO ke kroku 2 (ADR), commit + PR + Codex review, potom GO kroky 5–12 podle runbooku.
+- 2026-12-07: GO krok 2 → commit + [PR honzabindr-max/muj-web#141](https://github.com/honzabindr-max/muj-web/pull/141), CI h2-tests zelené. Codex review 10 kol, každé kolo 1–5 nálezů P1/P2, vše opraveno s testy (63/63). 11. kolo zablokoval usage limit Codexu, Codex ALLOW zatím **není** — merge až po ALLOW. Neprovedeno: merge, cokoli na `hz`, DNS, Notion stránka a integrace, token, pravidla v0.34, nastavení HAE.
+- 2026-12-07 ~00:45: **hromadné GO vlastníka pro GO 5–10** (po Codex ALLOW a merge PR #141, bez dalšího čekání; stop jen při neopravitelné chybě, nevratné akci nebo ARCHITECTURE DECISION REQUIRED). Přístupy ověřeny: `ssh hz` (root), Notion a Cloudflare přihlášené v prohlížeči aplikace. Omezení: hodnota hlavičky Authorization nepůjde do chatu (D5, Secret Handling); `security` neumí zapsat do iCloud Klíčenky, takže token bude v lokální Klíčence Macu a do aplikace Hesla ho vlastník vloží sám jedním příkazem (`new-token.sh --copy`) při GO 11.
+
 ## Aktuální stav (2026-09-29)
 
 - **Vývoj H2 Buddy (BUILD-12+) POZASTAVEN** od 2026-09-23 kvůli nákladové architektuře (historie ř. 3 — "STAV 2026-09-23" odstavec; **ne** DEC-009 — DEC-009 je samostatné rozhodnutí o H2-IW pilotu, ne o pozastavení BUILD-12+).

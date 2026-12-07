@@ -1,0 +1,48 @@
+[Unit]
+Description=TARS Health ingest (Health Auto Export -> Postgres tars_health), DEC-012
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tars_health_ingest
+Group=tars_health_ingest
+# Read by systemd as root before dropping privileges; file stays root:root 600.
+EnvironmentFile=/etc/tars-health/ingest.env
+Environment=NODE_ENV=production
+Environment=TARS_HEALTH_PORT=8787
+Environment=TARS_HEALTH_INGEST_DATABASE_URL=postgresql://tars_health_ingest@/tars_health?host=/var/run/postgresql
+WorkingDirectory=/opt/tars-health/app
+ExecStart=/opt/tars-health/node/bin/node --disable-proto=delete --max-old-space-size=192 /opt/tars-health/app/tars-health.cjs serve
+Restart=on-failure
+RestartSec=5
+MemoryMax=320M
+TasksMax=64
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Only loopback (Caddy) in, only the Postgres socket out.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

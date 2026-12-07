@@ -1,0 +1,43 @@
+[Unit]
+Description=TARS Health sync (Postgres tars_health -> one Notion page), DEC-012
+StartLimitIntervalSec=6h
+StartLimitBurst=6
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=tars_health_sync
+Group=tars_health_sync
+EnvironmentFile=/etc/tars-health/sync.env
+Environment=NODE_ENV=production
+Environment=TARS_HEALTH_SYNC_DATABASE_URL=postgresql://tars_health_sync@/tars_health?host=/var/run/postgresql
+WorkingDirectory=/opt/tars-health/app
+ExecStart=/opt/tars-health/node/bin/node --disable-proto=delete /opt/tars-health/app/tars-health.cjs sync
+TimeoutStartSec=300
+# A failed run (Notion 429/5xx after retries, DB down) is redone instead of waiting a day.
+Restart=on-failure
+RestartSec=10min
+MemoryMax=256M
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
