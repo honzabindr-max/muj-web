@@ -1,7 +1,9 @@
 [Unit]
 Description=TARS Health sync (Postgres tars_health -> one Notion page), DEC-012
-StartLimitIntervalSec=6h
-StartLimitBurst=6
+# Caps runaway retries, not the schedule: within one hour at most the scheduled run, its retries (every 10 min)
+# and a manual start. 6 per 6 h was too tight for the hourly timer (start-limit-hit on 2026-12-07).
+StartLimitIntervalSec=1h
+StartLimitBurst=8
 After=network-online.target postgresql.service
 Wants=network-online.target
 
